@@ -68,16 +68,16 @@ MANAGED = [
 # Frozen effort-encoding map: alias -> (backing prefix, carrier path or None,
 # expected level or None). Mismatch = FAIL (drift test e).
 EXPECTED_EFFORT = {
-    "hermes-plan": ("mistral/", ("extra_body", "reasoning_effort"), "high"),
-    "hermes-execute": ("mistral/", ("extra_body", "reasoning_effort"), "high"),
-    "hermes-tasks": ("mistral/", ("extra_body", "reasoning_effort"), "high"),
+    "hermes-plan": ("openai/", ("extra_body", "reasoning_effort"), "high"),
+    "hermes-execute": ("openai/", ("extra_body", "reasoning_effort"), "high"),
+    "hermes-tasks": ("openai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-coding-plan": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-coding-execute": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-heartbeat-plan": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-heartbeat-execute": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-heartbeat-tasks": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-fallback": ("openai/", ("extra_body", "reasoning_effort"), "high"),
-    "hermes-vision": ("mistral/", ("extra_body", "reasoning_effort"), "low"),
+    "hermes-vision": ("openai/", ("extra_body", "reasoning_effort"), "low"),
 }
 
 # codex_session_id.codex_session_id_hook removed from the head 2026-11-24

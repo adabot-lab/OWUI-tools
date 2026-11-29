@@ -96,14 +96,15 @@ PRIMARY_LANES = ("hermes-plan", "hermes-execute", "hermes-tasks")
 HEARTBEAT_LANES = ("hermes-heartbeat-plan", "hermes-heartbeat-execute", "hermes-heartbeat-tasks")
 
 # alias -> (expected outbound model, expected configured effort, carrier shape)
-# Carrier shape since the 2026-11-02/11-17 mistral-vibe primary backings:
-# flat `reasoning_effort` from config extra_body (the nested `reasoning.effort`
-# form belonged to the retired chatgpt Responses bridge). Effort levels are
-# read from config.yml, never hardcoded here beyond this frozen expectation.
+# Carrier shape since the 2026-11-02/11-17 mistral-vibe and now 2026-11-29
+# opencode primary backings: flat `reasoning_effort` from config extra_body
+# (the nested `reasoning.effort` form belonged to the retired chatgpt
+# Responses bridge). Effort levels are read from config.yml, never
+# hardcoded here beyond this frozen expectation.
 EXPECTED_PRIMARY = {
-    "hermes-plan": ("zai-glm-5-3", "high"),
-    "hermes-execute": ("deepseek-v4-1-flash-1017", "high"),
-    "hermes-tasks": ("zai-glm-5-3-flash", "high"),
+    "hermes-plan": ("glm-5.3", "high"),
+    "hermes-execute": ("deepseek-v4.1-flash", "high"),
+    "hermes-tasks": ("glm-5.3-flash", "high"),
 }
 EXPECTED_ZAI_HIGH = {
     "hermes-coding-plan": "glm-5.3",
@@ -113,9 +114,10 @@ EXPECTED_ZAI_HIGH = {
     "hermes-heartbeat-tasks": "glm-5.3-flash",
 }
 EXPECTED_FALLBACK = ("deepseek-flash", "high")
-# hermes-vision: mistral/zai-glm-5-3-flash at effort low (2026-11-02 swap) —
-# the old empty-effort-view expectation belonged to the deepseek-flash backing.
-EXPECTED_VISION = ("zai-glm-5-3-flash", "low")
+# hermes-vision: opencode deepseek-v4.1-flash at effort low (2026-11-29 swap;
+# earlier: mistral/zai-glm-5-3-flash low, and before that the deepseek-flash
+# empty-effort view) — same backing as hermes-execute for prompt-cache reuse.
+EXPECTED_VISION = ("deepseek-v4.1-flash", "low")
 NON_MANAGED_LANES = ("zai-glm-5.3", "zai-glm-5.3-flash", "deepseek-v4-flash(0.14/0.28)")
 
 BASE_MESSAGES = [

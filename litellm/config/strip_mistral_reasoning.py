@@ -56,16 +56,14 @@ class StripMistralReasoningHandler(CustomLogger):
 
     # mistral-backed model groups (client-facing names) — keep in sync with
     # litellm/config/config.yml (`model: mistral/...` deployments).
+    # 2026-11-29: hermes-plan/-execute/-tasks/-vision moved to opencode
+    # (openai/ via opencode.ai) and the four mistral-vibe-* manual aliases
+    # are parked (commented out) — all five+four left this set. OPEN
+    # QUESTION noted in config.yml: if opencode turns out to 422 on replayed
+    # assistant reasoning like Mistral's strict schema, the opencode-backed
+    # groups will need the same treatment (new group set, same class of fix).
     MISTRAL_STRICT_GROUPS = frozenset(
         {
-            "hermes-plan",
-            "hermes-execute",
-            "hermes-tasks",
-            "hermes-vision",
-            "mistral-vibe-glm-5.3-flash",
-            "mistral-vibe-deepseek-v4.1-flash",
-            "mistral-vibe-glm-5.3",
-            "mistral-vibe-mistral-large-4",
             # Direct Mistral key (same api.mistral.ai strict schema):
             "mistral-mistral-large(0.5/1.5)",
             # Voxtral audio (2026-11-12): mistral-backed TTS/STT groups; the
