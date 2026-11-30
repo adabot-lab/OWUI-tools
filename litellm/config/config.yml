@@ -69,15 +69,19 @@ model_list:
 
   # ==================== HERMES VIRTUAL MODELS ====================
   # Virtual aliases for hermes profiles — swap backing model HERE, not in profiles.
-  # Primary lanes moved to the OpenCode Inference API (OPENCODE_API_KEY,
-  # opencode.ai; prepared 2026-11-29, user-directed — Mistral Vibe key unfunded,
-  # the four mistral-vibe-* manual aliases parked below). Heartbeat lanes stay
-  # on the direct Z.ai key; 2-hop fallback chains unchanged (names unchanged).
+  # Primary lanes moved to the OpenCode Go endpoint (OPENCODE_API_KEY,
+  # https://opencode.ai/inference/go/openai/v1; deployed 2026-11-30, user-directed
+  # — Mistral Vibe key unfunded, the four mistral-vibe-* manual aliases parked
+  # below). Heartbeat lanes stay on the direct Z.ai key; 2-hop fallback chains
+  # unchanged (names unchanged).
   # Effort carriers: GLM/DeepSeek lanes use extra_body.reasoning_effort
   # (chat-completions wire). Top-level reasoning_effort from clients is
   # stripped for these IDs by enforce_effort_policy (plan 261031).
-  # Opencode effort enum low/high/max (opencode.ai/inference/v1/models,
-  # checked 2026-11-29) — matches the GLM enum, plan drops nothing.
+  # Opencode Go effort enum low/high/max (opencode.ai/inference/go/v1/models,
+  # checked 2026-11-30) — matches the GLM enum, plan drops nothing.
+  # Go gateway requires x-opencode-session on every request (since 2026-09-05);
+  # static per-lane UUIDs below — passes the gateway but forfeits per-conversation
+  # prompt-cache affinity (Go answers 400 MissingSessionID without the header).
   # OPEN QUESTION for swap-day verification: does opencode 422 on replayed
   # assistant reasoning the way Mistral's strict schema did? If yes, extend
   # strip_mistral_reasoning to the opencode-backed groups (same class of fix).
@@ -87,47 +91,63 @@ model_list:
   # .209 until oracle litellm/.env gains the key (env-absent = call-time fail).
   - model_name: hermes-tasks
     litellm_params:
-      # Swapped mistral/zai-glm-5-3-flash -> opencode 2026-11-29 (user-directed).
+      # Swapped mistral/zai-glm-5-3-flash -> opencode Go 2026-11-29, amended to
+      # the Go endpoint 2026-11-30 (prep-day base URL was the pay-as-you-go
+      # provider — 402s on a Go-only key).
       # Rollback: mistral/zai-glm-5-3-flash (parked mistral-vibe-glm-5.3-flash twin).
       model: openai/glm-5.3-flash
-      api_base: https://opencode.ai/inference/openai/v1
+      api_base: https://opencode.ai/inference/go/openai/v1
       api_key: os.environ/OPENCODE_API_KEY
       drop_params: true
+      extra_headers:
+        x-opencode-session: c28c4d7a-e8b5-49a0-874f-056090a65841
       extra_body:
         reasoning_effort: high
+      # Go rates (opencode.ai/inference/go/v1/models, checked 2026-11-30)
       input_cost_per_token: 0.00000015         # $0.15 / 1M
       output_cost_per_token: 0.0000005         # $0.50 / 1M
       cache_read_input_token_cost: 0.00000003  # $0.03 / 1M cached
 
   - model_name: hermes-plan
     litellm_params:
-      # Swapped mistral/zai-glm-5-3 -> opencode 2026-11-29 (user-directed).
+      # Swapped mistral/zai-glm-5-3 -> opencode Go 2026-11-29, amended to the Go
+      # endpoint 2026-11-30. Prices re-checked against Go rates the same day —
+      # the prep's $0.56/$1.76 was the pay-as-you-go listing, NOT Go pricing.
       # Rollback: mistral/zai-glm-5-3 (parked mistral-vibe-glm-5.3 twin).
       model: openai/glm-5.3
-      api_base: https://opencode.ai/inference/openai/v1
+      api_base: https://opencode.ai/inference/go/openai/v1
       api_key: os.environ/OPENCODE_API_KEY
       drop_params: true
+      extra_headers:
+        x-opencode-session: ae335f71-6d98-4223-8ceb-5a5f9ddce0fa
       extra_body:
         reasoning_effort: high
-      input_cost_per_token: 0.00000056          # $0.56 / 1M
-      output_cost_per_token: 0.00000176         # $1.76 / 1M
-      cache_read_input_token_cost: 0.000000104  # $0.104 / 1M cached
+      # Go rates (opencode.ai/inference/go/v1/models, checked 2026-11-30)
+      input_cost_per_token: 0.0000014          # $1.40 / 1M
+      output_cost_per_token: 0.0000044         # $4.40 / 1M
+      cache_read_input_token_cost: 0.00000026  # $0.26 / 1M cached
 
   - model_name: hermes-execute
     litellm_params:
-      # Swapped mistral/deepseek-v4-1-flash-1017 -> opencode 2026-11-29
-      # (user-directed; same upstream model, direct opencode route). Effort
-      # stays high. Rollback: mistral/deepseek-v4-1-flash-1017 (parked
+      # Swapped mistral/deepseek-v4-1-flash-1017 -> opencode Go 2026-11-29,
+      # amended to the Go endpoint 2026-11-30 (prep-day base URL was the
+      # pay-as-you-go provider). Prices re-checked against Go rates: $0.15/$0.60
+      # (×2 peak multiplier weekdays 01:00–04:00 & 06:00–10:00 UTC — off-peak
+      # encoded per the static-pricing rule; peak calls under-count 2×).
+      # Effort stays high. Rollback: mistral/deepseek-v4-1-flash-1017 (parked
       # mistral-vibe-deepseek-v4.1-flash twin).
       model: openai/deepseek-v4.1-flash
-      api_base: https://opencode.ai/inference/openai/v1
+      api_base: https://opencode.ai/inference/go/openai/v1
       api_key: os.environ/OPENCODE_API_KEY
       drop_params: true
+      extra_headers:
+        x-opencode-session: 7270d201-d321-434e-a082-c79b8b860c07
       extra_body:
         reasoning_effort: high
-      input_cost_per_token: 0.00000012        # $0.12 / 1M
-      output_cost_per_token: 0.00000048       # $0.48 / 1M
-      cache_read_input_token_cost: 0.0000000024  # $0.0024 / 1M cached
+      # Go rates (opencode.ai/inference/go/v1/models, checked 2026-11-30)
+      input_cost_per_token: 0.00000015          # $0.15 / 1M off-peak (peak $0.30)
+      output_cost_per_token: 0.0000006          # $0.60 / 1M off-peak (peak $1.20)
+      cache_read_input_token_cost: 0.000000003  # $0.003 / 1M cached
 
   # Legacy coding pair (opencode repinned to hermes-plan/hermes-tasks
   # 2026-10-31); kept as manual/rollback names on the main-key allowlist.
@@ -162,22 +182,28 @@ model_list:
       output_cost_per_token: 0.0000005
       cache_read_input_token_cost: 0.00000003
 
-  # Vision lane: moved to opencode deepseek-v4.1-flash 2026-11-29 (user-directed;
+  # Vision lane: moved to opencode Go deepseek-v4.1-flash 2026-11-29 (user-directed;
   # same backing as hermes-execute so *-vision calls from an execute session hit
-  # the SAME deployment/prompt cache). Multimodal: text+image in (opencode
-  # listing, checked 2026-11-29). Effort low: vision lane needs fast turnaround.
+  # the SAME deployment/prompt cache), amended to the Go endpoint 2026-11-30
+  # (prep-day base URL was the pay-as-you-go provider). Multimodal: text+image in
+  # (image/jpeg/png/gif/webp, Go models listing, checked 2026-11-30). Effort low:
+  # vision lane needs fast turnaround. NOTE deepseek Go entry has a ×2 peak
+  # multiplier (weekdays 01:00–04:00 & 06:00–10:00 UTC) — off-peak encoded.
   # Rollback: mistral/zai-glm-5-3-flash (parked mistral-vibe-glm-5.3-flash twin).
   - model_name: hermes-vision
     litellm_params:
       model: openai/deepseek-v4.1-flash
-      api_base: https://opencode.ai/inference/openai/v1
+      api_base: https://opencode.ai/inference/go/openai/v1
       api_key: os.environ/OPENCODE_API_KEY
       drop_params: true
+      extra_headers:
+        x-opencode-session: 2a9f9d13-63ee-4110-985f-93e981e9cd58
       extra_body:
         reasoning_effort: low
-      input_cost_per_token: 0.00000012           # $0.12 / 1M
-      output_cost_per_token: 0.00000048          # $0.48 / 1M
-      cache_read_input_token_cost: 0.0000000024  # $0.0024 / 1M cached
+      # Go rates (opencode.ai/inference/go/v1/models, checked 2026-11-30)
+      input_cost_per_token: 0.00000015           # $0.15 / 1M off-peak (peak $0.30)
+      output_cost_per_token: 0.0000006           # $0.60 / 1M off-peak (peak $1.20)
+      cache_read_input_token_cost: 0.000000003   # $0.003 / 1M cached
 
   # Virtual alias for the hermes fallback tier (fallback_providers #1 in all
   # hermes configs, via LITELLM_FALLBACK_API_KEY). Backing swappable HERE —
@@ -333,25 +359,29 @@ model_list:
 #      cache_read_input_token_cost: 0.00000007  # $0.07 / 1M cached
 
   # ==================== OPENCODE (opencode.ai) ====================
-  # OpenCode Inference API, chat-completions at
-  # https://opencode.ai/inference/openai/v1 (recommended_api per model).
-  # Prices: opencode.ai/inference/v1/models, checked 2026-11-29 (free models
-  # = price 0 there; hy4-flash-free user-picked for testing — free models
-  # answered 429 FreeUsageLimitError pre-subscription, expected to open with
-  # an OpenCode Go sub per opencode.ai/console/go).
+  # OpenCode Go endpoint, chat-completions at
+  # https://opencode.ai/inference/go/openai/v1 (requires an active OpenCode Go
+  # subscription + x-opencode-session header per request; models listing at
+  # opencode.ai/inference/go/v1/models). Prices: Go rates from that listing,
+  # checked 2026-11-30. Free models (price 0) ride the same Go key.
   # OPENCODE_API_KEY lives in .209 litellm/.env only (valid on .209 only
   # until oracle litellm/.env gains the key).
   # Group names dash-prefixed → NOT registry-known → unknown client params
   # dropped via drop_params.
 
-  # Hy4 Flash Free (hy4-flash-free): open-weights, vision, 1M ctx, 32k out.
-  # Free tier (price 0) — test alias, user-picked 2026-11-29.
-  - model_name: opencode-hy4-flash-free
+  # Beam Free (beam-free, reflection/beam-1.0-501b-a23b): 501B MoE reasoning
+  # model, 23B active; tools+reasoning; text-only; free for a limited time.
+  # Manual test alias — user-picked 2026-11-30 (replaces opencode-hy4-flash-free:
+  # hy4-flash-free is free-TIER, Go-uncovered → 429s even with a Go sub).
+  # NOTE zdr=false: 30-day data retention (privacy table, docs checked 2026-11-30).
+  - model_name: opencode-beam-free
     litellm_params:
-      model: openai/hy4-flash-free
-      api_base: https://opencode.ai/inference/openai/v1
+      model: openai/beam-free
+      api_base: https://opencode.ai/inference/go/openai/v1
       api_key: os.environ/OPENCODE_API_KEY
       drop_params: true
+      extra_headers:
+        x-opencode-session: bbf96a4c-f6fa-4a4d-a3ca-e55a1704b64d
 
   # --- Voxtral audio: TTS + batch STT (added 2026-11-12, config-only; the
   # litellm pin stays v1.103.2 — TTS needs >= v1.102.0, batch STT older) ---
@@ -455,7 +485,8 @@ general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL
   # --- request/response payload storage + retention (added 2026-09-07) ---
-  store_prompts_in_spend_logs: true
+  # 2026-11-30: prompts disabled — 8.3GB bloat on .209; re-enable for debugging only
+  store_prompts_in_spend_logs: false
   maximum_spend_logs_retention_period: "90d"
 
 # ==================== LITELLM SETTINGS ====================
