@@ -65,10 +65,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_YML = os.path.join(HERE, "config.yml")
 PROXY_BASE = None  # Direct host access to the internal run bridge; no published ports.
 IMAGE = (
-    "docker.litellm.ai/berriai/litellm:v1.103.2"
-    "@sha256:f63fb81b831b170ec16851e23c36ac5bf52ef106b271406429524a2ed730bbfd"
+    "docker.litellm.ai/berriai/litellm:v1.109.0"
+    "@sha256:26aecfb02fb17ac6590f0549478561f9fbb3f69314317320b2e32a21beed4006"
 )
-IMAGE_DIGEST = "sha256:f63fb81b831b170ec16851e23c36ac5bf52ef106b271406429524a2ed730bbfd"
+# Must equal the deployed compose pin's manifest digest (the tag@sha256 above) AND
+# the resolved image ID on the RUN host: the check below compares `docker image
+# inspect --format {{.Id}}`, which is the platform CONFIG digest, not the manifest
+# digest. Re-derive per host/platform with
+#   docker image inspect --format '{{.Id}}' "<tag>@sha256:<manifest>"
+# (x86_64 .209: sha256:4b4ab4b4b3f8b4875754d5103ef013444ed1d7ccf9b01ba15a0dc998dd21ee7a).
+IMAGE_DIGEST = "sha256:4b4ab4b4b3f8b4875754d5103ef013444ed1d7ccf9b01ba15a0dc998dd21ee7a"
 MASTER_KEY = "sk-t3-scratch"
 CALLBACK_FILES = [
     "enforce_effort_policy.py",
