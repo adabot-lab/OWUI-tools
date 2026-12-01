@@ -69,60 +69,87 @@ model_list:
 
   # ==================== HERMES VIRTUAL MODELS ====================
   # Virtual aliases for hermes profiles — swap backing model HERE, not in profiles.
-  # Primary lanes back onto the Mistral Vibe key (MISTRAL_VIBE_KEY, .209 only;
-  # swapped off the ChatGPT Plus subscription 2026-11-02 — chatgpt-gpt-6.1-sol /
-  # chatgpt-gpt-6-luna / chatgpt-gpt-6-astra remain as manual choices).
-  # Effort carriers: GLM lanes use extra_body.reasoning_effort (chat-completions
-  # wire). Top-level reasoning_effort from clients is stripped for these IDs by
-  # enforce_effort_policy (plan 261031).
-  # Keep the existing Z.ai heartbeat -> DeepSeek fallback chains unchanged.
-  # Swapped to Mistral Vibe backings 2026-11-02 (ChatGPT Plus retired from the
-  # primary lanes; user-directed). GLM effort enum is low/high/max — the
-  # Responses-API xhigh level has no equivalent here, plan drops xhigh→high.
-  # Replayed assistant `reasoning` in history is stripped pre-routing by
-  # strip_mistral_reasoning (Mistral strict schema 422s on it; Z.ai accepts
-  # the echo, so zai-backed groups keep receiving it).
-  # Official Mistral Vibe rate limits (provider docs, checked 2026-11-02):
-  # zai-glm-5-3 32,000,000 TPM / 66.67 RPS; zai-glm-5-3-flash 10,666,666 TPM
-  # / 22.22 RPS (limit block shared with/taken from deepseek-v4-1-flash-1017:
-  # 10,000,000 TPM / 22.22 RPS). Fleet usage (~<=90k-token prompts, low RPM)
-  # is orders of magnitude below — real 429s would be an incident, not noise.
+  # Primary lanes moved to the OpenCode Go endpoint (OPENCODE_API_KEY,
+  # https://opencode.ai/inference/go/openai/v1; deployed 2026-11-30, user-directed
+  # — Mistral Vibe key unfunded, the four mistral-vibe-* manual aliases parked
+  # below). Heartbeat lanes stay on the direct Z.ai key. 2-hop fallback chains
+  # now end at the CONCRETE deepseek-v4-flash alias (2026-12-01); hermes-fallback
+  # was retired the same day (no consumer referenced it).
+  # Effort carriers: GLM/DeepSeek lanes use extra_body.reasoning_effort
+  # (chat-completions wire). Top-level reasoning_effort from clients is
+  # stripped for these IDs by enforce_effort_policy (plan 261031).
+  # Opencode Go effort enum low/high/max (opencode.ai/inference/go/v1/models,
+  # checked 2026-11-30) — matches the GLM enum, plan drops nothing.
+  # Go gateway requires x-opencode-session on every request (since 2026-09-05);
+  # static per-lane UUIDs below — passes the gateway but forfeits per-conversation
+  # prompt-cache affinity (Go answers 400 MissingSessionID without the header).
+  # OPEN QUESTION for swap-day verification: does opencode 422 on replayed
+  # assistant reasoning the way Mistral's strict schema did? If yes, extend
+  # strip_mistral_reasoning to the opencode-backed groups (same class of fix).
+  # Entry names NOT registry-known ids → unknown client params dropped via
+  # drop_params (zai thinking-kwarg discipline, litellm #31084/#31085).
+  # NOTE: OPENCODE_API_KEY lives in .209 litellm/.env only — entries valid on
+  # .209 until oracle litellm/.env gains the key (env-absent = call-time fail).
   - model_name: hermes-tasks
     litellm_params:
-      model: mistral/zai-glm-5-3-flash
-      api_key: os.environ/MISTRAL_VIBE_KEY
+      # 2026-12-01 (user-directed): opencode Go deepseek-v4.1-flash at effort
+      # LOW — was opencode Go glm-5.3-flash at high. This is every profile's
+      # delegation.model, so subagent children run here at low. Multimodal
+      # upstream, but the lane carries task-grade work only.
+      # Rollback: openai/glm-5.3-flash @ opencode Go, effort high.
+      model: openai/deepseek-v4.1-flash
+      api_base: https://opencode.ai/inference/go/openai/v1
+      api_key: os.environ/OPENCODE_API_KEY
       drop_params: true
+      extra_headers:
+        x-opencode-session: f0f2f7c1-6a3c-4d3e-9b7e-4e2a1b8c6d51
       extra_body:
-        reasoning_effort: high
-      input_cost_per_token: 0.00000015         # $0.15 / 1M
-      output_cost_per_token: 0.0000005         # $0.50 / 1M
-      cache_read_input_token_cost: 0.00000003  # $0.03 / 1M cached
+        reasoning_effort: low
+      # Go rates (opencode.ai/inference/go/v1/models, checked 2026-11-30)
+      input_cost_per_token: 0.00000015          # $0.15 / 1M off-peak (peak $0.30)
+      output_cost_per_token: 0.0000006          # $0.60 / 1M off-peak (peak $1.20)
+      cache_read_input_token_cost: 0.000000003  # $0.003 / 1M cached
 
   - model_name: hermes-plan
     litellm_params:
-      model: mistral/zai-glm-5-3
-      api_key: os.environ/MISTRAL_VIBE_KEY
+      # Swapped mistral/zai-glm-5-3 -> opencode Go 2026-11-29, amended to the Go
+      # endpoint 2026-11-30. Prices re-checked against Go rates the same day —
+      # the prep's $0.56/$1.76 was the pay-as-you-go listing, NOT Go pricing.
+      # Rollback: mistral/zai-glm-5-3 (parked mistral-vibe-glm-5.3 twin).
+      model: openai/glm-5.3
+      api_base: https://opencode.ai/inference/go/openai/v1
+      api_key: os.environ/OPENCODE_API_KEY
       drop_params: true
+      extra_headers:
+        x-opencode-session: ae335f71-6d98-4223-8ceb-5a5f9ddce0fa
       extra_body:
         reasoning_effort: high
+      # Go rates (opencode.ai/inference/go/v1/models, checked 2026-11-30)
       input_cost_per_token: 0.0000014          # $1.40 / 1M
       output_cost_per_token: 0.0000044         # $4.40 / 1M
-      cache_read_input_token_cost: 0.00000014  # $0.14 / 1M cached
+      cache_read_input_token_cost: 0.00000026  # $0.26 / 1M cached
 
   - model_name: hermes-execute
     litellm_params:
-      # Swapped 2026-11-17 (user-directed): zai-glm-5-3-flash ->
-      # deepseek-v4-1-flash-1017 (same upstream family as the renamed
-      # mistral-vibe-deepseek-v4.1-flash manual alias). Effort stays high
-      # (accepted live, probe 2026-11-17). Rollback: mistral/zai-glm-5-3-flash.
-      model: mistral/deepseek-v4-1-flash-1017
-      api_key: os.environ/MISTRAL_VIBE_KEY
+      # Swapped mistral/deepseek-v4-1-flash-1017 -> opencode Go 2026-11-29,
+      # amended to the Go endpoint 2026-11-30 (prep-day base URL was the
+      # pay-as-you-go provider). Prices re-checked against Go rates: $0.15/$0.60
+      # (×2 peak multiplier weekdays 01:00–04:00 & 06:00–10:00 UTC — off-peak
+      # encoded per the static-pricing rule; peak calls under-count 2×).
+      # Effort stays high. Rollback: mistral/deepseek-v4-1-flash-1017 (parked
+      # mistral-vibe-deepseek-v4.1-flash twin).
+      model: openai/deepseek-v4.1-flash
+      api_base: https://opencode.ai/inference/go/openai/v1
+      api_key: os.environ/OPENCODE_API_KEY
       drop_params: true
+      extra_headers:
+        x-opencode-session: 7270d201-d321-434e-a082-c79b8b860c07
       extra_body:
         reasoning_effort: high
-      input_cost_per_token: 0.0000003          # $0.30 / 1M
-      output_cost_per_token: 0.0000012         # $1.20 / 1M
-      cache_read_input_token_cost: 0.000000007 # $0.007 / 1M cached
+      # Go rates (opencode.ai/inference/go/v1/models, checked 2026-11-30)
+      input_cost_per_token: 0.00000015          # $0.15 / 1M off-peak (peak $0.30)
+      output_cost_per_token: 0.0000006          # $0.60 / 1M off-peak (peak $1.20)
+      cache_read_input_token_cost: 0.000000003  # $0.003 / 1M cached
 
   # Legacy coding pair (opencode repinned to hermes-plan/hermes-tasks
   # 2026-10-31); kept as manual/rollback names on the main-key allowlist.
@@ -157,41 +184,34 @@ model_list:
       output_cost_per_token: 0.0000005
       cache_read_input_token_cost: 0.00000003
 
-  # Swapped to Mistral Vibe 2026-11-02: zai-glm-5-3-flash is natively
-  # multimodal (text+image in, verified live via the mistral-vibe-* twin).
-  # Effort low: vision lane needs fast turnaround; GLM enum has no medium.
-  # Rollback: openai/deepseek-flash (retired deepseek-v4-flash-vision-exp id
-  # is still answered upstream). Old deepseek pricing kept for reference:
-  # in $0.15 / out $0.60 / cache $0.003 per 1M (off-peak, 2026-10-13).
+  # Vision lane: moved to opencode Go deepseek-v4.1-flash 2026-11-29 (user-directed;
+  # same backing as hermes-execute so *-vision calls from an execute session hit
+  # the SAME deployment/prompt cache), amended to the Go endpoint 2026-11-30
+  # (prep-day base URL was the pay-as-you-go provider). Multimodal: text+image in
+  # (image/jpeg/png/gif/webp, Go models listing, checked 2026-11-30). Effort low:
+  # vision lane needs fast turnaround. NOTE deepseek Go entry has a ×2 peak
+  # multiplier (weekdays 01:00–04:00 & 06:00–10:00 UTC) — off-peak encoded.
+  # Rollback: mistral/zai-glm-5-3-flash (parked mistral-vibe-glm-5.3-flash twin).
   - model_name: hermes-vision
     litellm_params:
-      model: mistral/zai-glm-5-3-flash
-      api_key: os.environ/MISTRAL_VIBE_KEY
+      model: openai/deepseek-v4.1-flash
+      api_base: https://opencode.ai/inference/go/openai/v1
+      api_key: os.environ/OPENCODE_API_KEY
       drop_params: true
+      extra_headers:
+        x-opencode-session: 2a9f9d13-63ee-4110-985f-93e981e9cd58
       extra_body:
         reasoning_effort: low
-      input_cost_per_token: 0.00000015         # $0.15 / 1M
-      output_cost_per_token: 0.0000005         # $0.50 / 1M
-      cache_read_input_token_cost: 0.00000003  # $0.03 / 1M cached
+      # Go rates (opencode.ai/inference/go/v1/models, checked 2026-11-30)
+      input_cost_per_token: 0.00000015           # $0.15 / 1M off-peak (peak $0.30)
+      output_cost_per_token: 0.0000006           # $0.60 / 1M off-peak (peak $1.20)
+      cache_read_input_token_cost: 0.000000003   # $0.003 / 1M cached
 
-  # Virtual alias for the hermes fallback tier (fallback_providers #1 in all
-  # hermes configs, via LITELLM_FALLBACK_API_KEY). Backing swappable HERE —
-  # same params as hermes-vision / deepseek-flash above.
-  - model_name: hermes-fallback
-    litellm_params:
-      model: openai/deepseek-flash
-      api_base: https://api.deepseek.com/v1
-      api_key: os.environ/DEEPSEEK_API_KEY
-      drop_params: true
-      extra_body:
-        reasoning_effort: high   # explicit pin 2026-10-31 (user-directed; deepseek
-                                 # default is high too — pin survives an upstream
-                                 # default change). Serves full agent lanes on failover.
-      # pricing = deepseek-flash off-peak (checked 2026-10-13, same schedule
-      # as hermes-vision above; peak x2 calls under-count in spend logs)
-      input_cost_per_token: 0.00000015          # $0.15 / 1M off-peak (peak $0.30)
-      output_cost_per_token: 0.0000006          # $0.60 / 1M off-peak (peak $1.20)
-      cache_read_input_token_cost: 0.000000003  # $0.003 / 1M cache-hit (peak $0.006)
+  # hermes-fallback RETIRED 2026-12-01 (user-directed): no consumer referenced
+  # it — Hermes-side model failover lives entirely in the proxy chains and the
+  # profiles' only `fallback_providers` entry is the daBig llama.cpp last
+  # resort — so the proxy chains point at the concrete deepseek-v4-flash alias
+  # directly. Re-adding it would be a plain entry + allowlist write.
 
   # ---- Heartbeat lane twins (2026-10-31, user-directed) ----
   # Z.ai backings retained independently of the ChatGPT primary lanes. Two roles:
@@ -236,7 +256,7 @@ model_list:
 
   # ==================== OPENROUTER ====================
 
-  - model_name: openrouter-deepseek-v4-flash(0.14/0.28)
+  - model_name: openrouter-deepseek-v4-flash
     litellm_params:
       model: openrouter/deepseek/deepseek-v4-flash
       api_key: os.environ/OPENROUTER_API_KEY
@@ -248,10 +268,13 @@ model_list:
   # v4 pricing (checked 2026-08-31, api-docs.deepseek.com/quick_start/pricing):
   # PEAK Mon-Fri 01:00-04:00 & 06:00-10:00 UTC = 2x off-peak; all else off-peak.
   # Static costs encode OFF-PEAK (scheduled LLM usage targets off-peak; litellm
-  # cannot vary price by time of day). Alias names keep their (now stale) price
-  # suffixes — referenced as fallback model in hermes global + 6 profile configs.
+  # cannot vary price by time of day). Price suffixes dropped from BOTH flash
+  # alias names 2026-12-01 (user-directed; prices live in these comments and the
+  # vault table). deepseek-v4-flash is also the LAST HOP of every proxy fallback
+  # chain (see litellm_settings.fallbacks) and carries NO effort pin, so it
+  # serves those hops at the upstream default (high).
 
-  - model_name: deepseek-v4-flash(0.14/0.28)
+  - model_name: deepseek-v4-flash
     litellm_params:
       model: deepseek/deepseek-v4-flash
       api_key: os.environ/DEEPSEEK_API_KEY
@@ -276,6 +299,10 @@ model_list:
 
   # --- Mistral "Vibe" key (MISTRAL_VIBE_KEY, separate allowance/key from
   # MISTRAL_API_KEY; user-added to .209 litellm/.env 2026-10-28) ---
+  # PARKED 2026-11-29 (user-directed): key unfunded, no free usage limit —
+  # primary lanes moved to the OpenCode Inference API (see hermes-* above).
+  # Re-activation = uncomment entries + verify MISTRAL_VIBE_KEY still in
+  # litellm/.env (fresh auth if not) + same-commit frozen-map updates.
   # Third-party coding models hosted & served by Mistral in the EU.
   # Prices: docs.mistral.ai/inference/pricing, checked 2026-10-28.
   # Group names dash-prefixed → NOT registry-known → unknown client params
@@ -283,45 +310,88 @@ model_list:
   # NOTE: entries valid on .209 only until oracle litellm/.env gains MISTRAL_VIBE_KEY.
   # Renamed 2026-11-17: price suffixes dropped from the four mistral-vibe
   # alias names (prices live in the per-entry comments + vault table).
-  - model_name: mistral-vibe-glm-5.3-flash
-    litellm_params:
-      model: mistral/zai-glm-5-3-flash
-      api_key: os.environ/MISTRAL_VIBE_KEY
-      drop_params: true
-      input_cost_per_token: 0.00000015         # $0.15 / 1M
-      output_cost_per_token: 0.0000005         # $0.50 / 1M
-      cache_read_input_token_cost: 0.00000003  # $0.03 / 1M cached
+#  - model_name: mistral-vibe-glm-5.3-flash
+#    litellm_params:
+#      model: mistral/zai-glm-5-3-flash
+#      api_key: os.environ/MISTRAL_VIBE_KEY
+#      drop_params: true
+#      input_cost_per_token: 0.00000015         # $0.15 / 1M
+#      output_cost_per_token: 0.0000005         # $0.50 / 1M
+#      cache_read_input_token_cost: 0.00000003  # $0.03 / 1M cached
+#
+#  - model_name: mistral-vibe-deepseek-v4.1-flash
+#    litellm_params:
+#      model: mistral/deepseek-v4-1-flash-1017
+#      api_key: os.environ/MISTRAL_VIBE_KEY
+#      drop_params: true
+#      input_cost_per_token: 0.0000003          # $0.30 / 1M
+#      output_cost_per_token: 0.0000012         # $1.20 / 1M
+#      cache_read_input_token_cost: 0.000000007 # $0.007 / 1M cached
+#
+#  # Z.ai GLM 5.3 (non-flash): text-only, 1M context, 128k max output.
+#  # Prices: docs.mistral.ai/models/zai-glm-5-3, checked 2026-11-02.
+#  - model_name: mistral-vibe-glm-5.3
+#    litellm_params:
+#      model: mistral/zai-glm-5-3
+#      api_key: os.environ/MISTRAL_VIBE_KEY
+#      drop_params: true
+#      input_cost_per_token: 0.0000014          # $1.40 / 1M
+#      output_cost_per_token: 0.0000044         # $4.40 / 1M
+#      cache_read_input_token_cost: 0.00000014  # $0.14 / 1M cached
+#
+#  # Mistral Large 4 (26.10, public preview): multimodal, 1M context.
+#  # Prices: docs.mistral.ai/models/mistral-large-4-0, checked 2026-11-02.
+#  - model_name: mistral-vibe-mistral-large-4
+#    litellm_params:
+#      model: mistral/mistral-large-4
+#      api_key: os.environ/MISTRAL_VIBE_KEY
+#      drop_params: true
+#      input_cost_per_token: 0.0000007          # $0.70 / 1M
+#      output_cost_per_token: 0.0000021         # $2.10 / 1M
+#      cache_read_input_token_cost: 0.00000007  # $0.07 / 1M cached
 
-  - model_name: mistral-vibe-deepseek-v4.1-flash
-    litellm_params:
-      model: mistral/deepseek-v4-1-flash-1017
-      api_key: os.environ/MISTRAL_VIBE_KEY
-      drop_params: true
-      input_cost_per_token: 0.0000003          # $0.30 / 1M
-      output_cost_per_token: 0.0000012         # $1.20 / 1M
-      cache_read_input_token_cost: 0.000000007 # $0.007 / 1M cached
+  # ==================== OPENCODE (opencode.ai) ====================
+  # OpenCode Go endpoint, chat-completions at
+  # https://opencode.ai/inference/go/openai/v1 (requires an active OpenCode Go
+  # subscription + x-opencode-session header per request; models listing at
+  # opencode.ai/inference/go/v1/models). Prices: Go rates from that listing,
+  # checked 2026-11-30. Free models (price 0) ride the same Go key.
+  # OPENCODE_API_KEY lives in .209 litellm/.env only (valid on .209 only
+  # until oracle litellm/.env gains the key).
+  # Group names dash-prefixed → NOT registry-known → unknown client params
+  # dropped via drop_params.
 
-  # Z.ai GLM 5.3 (non-flash): text-only, 1M context, 128k max output.
-  # Prices: docs.mistral.ai/models/zai-glm-5-3, checked 2026-11-02.
-  - model_name: mistral-vibe-glm-5.3
+  # Beam Free (beam-free, reflection/beam-1.0-501b-a23b): 501B MoE reasoning
+  # model, 23B active; tools+reasoning; text-only; free for a limited time.
+  # Manual test alias — user-picked 2026-11-30 (replaces opencode-hy4-flash-free:
+  # hy4-flash-free is free-TIER, Go-uncovered → 429s even with a Go sub).
+  # NOTE zdr=false: 30-day data retention (privacy table, docs checked 2026-11-30).
+  - model_name: opencode-beam-free
     litellm_params:
-      model: mistral/zai-glm-5-3
-      api_key: os.environ/MISTRAL_VIBE_KEY
+      model: openai/beam-free
+      api_base: https://opencode.ai/inference/go/openai/v1
+      api_key: os.environ/OPENCODE_API_KEY
       drop_params: true
-      input_cost_per_token: 0.0000014          # $1.40 / 1M
-      output_cost_per_token: 0.0000044         # $4.40 / 1M
-      cache_read_input_token_cost: 0.00000014  # $0.14 / 1M cached
+      extra_headers:
+        x-opencode-session: bbf96a4c-f6fa-4a4d-a3ca-e55a1704b64d
 
-  # Mistral Large 4 (26.10, public preview): multimodal, 1M context.
-  # Prices: docs.mistral.ai/models/mistral-large-4-0, checked 2026-11-02.
-  - model_name: mistral-vibe-mistral-large-4
+  # Hy4 flash (id hy4-flash, canonical tencent/hy4-flash): Go-subscription
+  # model, 1M ctx / 64k max output, text+image in, reasoning enum none|high,
+  # implicit cache. Manual alias — NO effort pin (client-controlled, same class
+  # as opencode-beam-free): not in MANAGED_GROUPS, so client carriers pass
+  # through and the upstream default applies.
+  # Prices: Go rates (opencode.ai/inference/go/v1/models, checked 2026-12-01).
+  - model_name: opencode-hy4-flash
     litellm_params:
-      model: mistral/mistral-large-4
-      api_key: os.environ/MISTRAL_VIBE_KEY
+      model: openai/hy4-flash
+      api_base: https://opencode.ai/inference/go/openai/v1
+      api_key: os.environ/OPENCODE_API_KEY
       drop_params: true
-      input_cost_per_token: 0.0000007          # $0.70 / 1M
-      output_cost_per_token: 0.0000021         # $2.10 / 1M
-      cache_read_input_token_cost: 0.00000007  # $0.07 / 1M cached
+      extra_headers:
+        x-opencode-session: 8c1d5e2a-3f47-4b96-a0d8-1e6b9c2f7a34
+      input_cost_per_token: 0.00000007          # $0.07 / 1M
+      output_cost_per_token: 0.000000281        # $0.281 / 1M
+      cache_read_input_token_cost: 0.000000003  # $0.003 / 1M cached
 
   # --- Voxtral audio: TTS + batch STT (added 2026-11-12, config-only; the
   # litellm pin stays v1.103.2 — TTS needs >= v1.102.0, batch STT older) ---
@@ -425,31 +495,39 @@ general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL
   # --- request/response payload storage + retention (added 2026-09-07) ---
-  store_prompts_in_spend_logs: true
+  # 2026-11-30: prompts disabled — 8.3GB bloat on .209; re-enable for debugging only
+  store_prompts_in_spend_logs: false
   maximum_spend_logs_retention_period: "90d"
 
 # ==================== LITELLM SETTINGS ====================
 litellm_settings:
     modify_params: true            # Auto-handle missing reasoning_content/thinking_blocks in multi-turn conversations
     check_provider_endpoint: true   # Queries upstream provider's /models endpoint to resolve wildcards (e.g. openai/*)
-    # Production failover — 2-hop chains since 2026-10-31 (user-directed):
-    # primary zai lane -> heartbeat twin (same upstream, separate deployment =
-    # separate cooldown bucket) -> hermes-fallback (openai/deepseek-flash,
-    # pay-per-token) INSIDE the proxy. hermes-heartbeat-* deliberately get NO
-    # chain of their own: if zai is out, heartbeat calls fail instead of
-    # silently burning deepseek PAYG. Ordered in-list iteration verified on
-    # litellm v1.103.2 (router_utils/fallback_event_handlers.py::
-    # run_async_fallback `for mg in fallback_model_group`, first success wins;
-    # a hop with no fallback entry propagates to the next list entry).
-    # hermes-vision gets no chain: it IS deepseek-flash already.
+    # Production failover — 2-hop chains (user-directed; rewired 2026-12-01):
+    # non-heartbeat lane -> heartbeat twin (same upstream, separate deployment =
+    # separate cooldown bucket) -> deepseek-v4-flash (the CONCRETE direct-DeepSeek
+    # alias, api.deepseek.com, pay-per-token; NOT the openrouter-backed twin)
+    # INSIDE the proxy. hermes-fallback was retired 2026-12-01 — the chains end
+    # at the concrete alias, which carries no effort pin, so hop 2 runs at the
+    # upstream default (high); hop 1 keeps each heartbeat entry's own effort.
+    # hermes-heartbeat-* deliberately get NO chain of their own: fallback lookup
+    # is keyed on the REQUESTED model group, and with no entry for a heartbeat
+    # group (and no "*" catch-all) a direct heartbeat request has no fallback —
+    # zai outage fails the call instead of silently burning deepseek PAYG. A hop
+    # inside an originating lane's chain still walks that lane's list; ordered
+    # in-list iteration verified on the pinned router source (v1.109.0
+    # router_utils/fallback_event_handlers.py: get_fallback_model_group exact ->
+    # stripped -> provider-prefixed -> "*", run_async_fallback first success
+    # wins, attempted_targets prevents cycles).
     # `fallbacks:` is a LIST of single-key mappings. Failover/recovery pings
     # via fallback_notify.py (gotify).
     fallbacks:
-      - hermes-plan: ["hermes-heartbeat-plan", "hermes-fallback"]
-      - hermes-execute: ["hermes-heartbeat-execute", "hermes-fallback"]
-      - hermes-tasks: ["hermes-heartbeat-tasks", "hermes-fallback"]
-      - hermes-coding-plan: ["hermes-heartbeat-plan", "hermes-fallback"]
-      - hermes-coding-execute: ["hermes-heartbeat-execute", "hermes-fallback"]
+      - hermes-plan: ["hermes-heartbeat-plan", "deepseek-v4-flash"]
+      - hermes-execute: ["hermes-heartbeat-execute", "deepseek-v4-flash"]
+      - hermes-tasks: ["hermes-heartbeat-tasks", "deepseek-v4-flash"]
+      - hermes-vision: ["hermes-heartbeat-tasks", "deepseek-v4-flash"]
+      - hermes-coding-plan: ["hermes-heartbeat-plan", "deepseek-v4-flash"]
+      - hermes-coding-execute: ["hermes-heartbeat-execute", "deepseek-v4-flash"]
     num_retries: 3                  # Default number of retries per request before giving up
     request_timeout: 300            # Max total time (seconds) for any request before timing out
     cooldown_time: 600              # how long to skip a deployment after too many failures

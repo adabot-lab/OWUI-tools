@@ -56,8 +56,7 @@ def test_strips_all_zai_groups():
 def test_preserves_non_zai_groups():
     others = [
         "hermes-vision",  # deepseek-backed — card listed it, config.yml wins
-        "hermes-fallback",
-        "deepseek-v4-flash(0.14/0.28)",
+        "deepseek-v4-flash",
         "deepseek-v4-pro(0.435/0.87)",
         "openrouter-zai-glm-4.7(0.38/1.98)",
         "openrouter-zai-glm-4.5-air-free",

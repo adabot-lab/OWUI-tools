@@ -88,12 +88,12 @@ def test_no_carriers_is_noop():
 
 def test_non_member_groups_untouched():
     others = [
-        "hermes-fallback",  # openai/deepseek backing
+        "hermes-vision",  # openai/deepseek backing
         "hermes-heartbeat-plan",  # zai backing
         "hermes-heartbeat-execute",
         "hermes-plan-zai",  # rollback twin, zai backing
         "zai-glm-5.3-flash",
-        "deepseek-v4-flash(0.14/0.28)",
+        "deepseek-v4-flash",
         "openrouter-zai-glm-4.5-air-free",
         "chatgpt-gpt-6.1-sol",
         "totally-unknown-model",
@@ -105,7 +105,9 @@ def test_non_member_groups_untouched():
 
 def test_body_level_reasoning_popped_any_form():
     for value in [False, True, {"effort": "low"}, "auto", None]:
-        for m in ("hermes-execute", "mistral-vibe-glm-5.3"):
+        # 2026-11-29: the opencode move left these two as the mistral-backed
+        # chat-capable members (voxtral groups are audio call_types in prod).
+        for m in ("mistral-mistral-large(0.5/1.5)", "voxtral-mini-tts-2603"):
             d = _base(m, messages=[{"role": "user", "content": "hi"}])
             d["reasoning"] = value
             out = _run(d)
@@ -113,7 +115,9 @@ def test_body_level_reasoning_popped_any_form():
 
 
 def test_extra_body_reasoning_carriers_popped_others_kept():
-    d = _base("hermes-plan", messages=[{"role": "user", "content": "hi"}])
+    # hermes-plan left the mistral set 2026-11-29 (opencode move) — a current
+    # chat-capable member carries the case now.
+    d = _base("mistral-mistral-large(0.5/1.5)", messages=[{"role": "user", "content": "hi"}])
     d["extra_body"] = {
         "reasoning": False,
         "reasoning_content": "x",
@@ -124,13 +128,13 @@ def test_extra_body_reasoning_carriers_popped_others_kept():
 
 
 def test_call_type_gate():
-    d = _base("hermes-execute")
+    d = _base("mistral-mistral-large(0.5/1.5)")
     for ct in ("text_completion", "embeddings", "moderation"):
-        out = _run(_base("hermes-execute"), ct)
+        out = _run(_base("mistral-mistral-large(0.5/1.5)"), ct)
         assert out["messages"] == HISTORY, ct
     # both completion forms engage; enum member normalizes via .value
     for ct in ("completion", "acompletion"):
-        out = _run(_base("hermes-execute"), ct)
+        out = _run(_base("mistral-mistral-large(0.5/1.5)"), ct)
         assert "reasoning" not in out["messages"][1], ct
 
 
@@ -145,7 +149,8 @@ def test_non_str_model_untouched():
 
 
 def test_idempotent_double_run():
-    d = _base("hermes-execute")
+    # hermes-execute left the mistral set 2026-11-29 (opencode move).
+    d = _base("mistral-mistral-large(0.5/1.5)")
     once = _run(d)
     twice = _run(once)
     assert twice["messages"] == once["messages"]
