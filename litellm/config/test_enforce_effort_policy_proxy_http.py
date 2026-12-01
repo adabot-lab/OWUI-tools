@@ -51,6 +51,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import secrets
 from pathlib import Path
 from proxy_http_resources import ScratchResources, sh
@@ -76,13 +77,48 @@ IMAGE = (
 # (x86_64 .209: sha256:4b4ab4b4b3f8b4875754d5103ef013444ed1d7ccf9b01ba15a0dc998dd21ee7a).
 IMAGE_DIGEST = "sha256:4b4ab4b4b3f8b4875754d5103ef013444ed1d7ccf9b01ba15a0dc998dd21ee7a"
 MASTER_KEY = "sk-t3-scratch"
-CALLBACK_FILES = [
-    "enforce_effort_policy.py",
-    "strip_thinking.py",
-    "codex_session_id.py",
-    "fallback_notify.py",
-    "strip_hermes.py",
-]
+
+
+def _callback_files():
+    """Mount every callback module the config actually registers.
+
+    A hardcoded list rots: `strip_mistral_reasoning.py` was added to
+    `litellm_settings.callbacks` after this harness was written, and its absence
+    from the mount list killed the scratch proxy at startup with
+    `ImportError: Could not import strip_mistral_reasoning_handler`. Derive the
+    list from config.yml (the same file the scratch config is built from) and
+    fail loudly if a named module is missing on disk.
+    """
+    text = Path(CONFIG_YML).read_text()
+    lines = text.splitlines()
+    try:
+        start = next(i for i, l in enumerate(lines)
+                     if l.strip().startswith("callbacks:") and not l.lstrip().startswith("#"))
+    except StopIteration:
+        raise SystemExit("cannot locate litellm_settings.callbacks in config.yml")
+    base_indent = len(lines[start]) - len(lines[start].lstrip())
+    mods = []
+    for line in lines[start + 1:]:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            indent = len(line) - len(line.lstrip())
+            if indent <= base_indent:
+                break
+            if not stripped.startswith("-"):
+                break
+            token = stripped.lstrip("-").strip().split()[0].strip("'\"")
+            mod = token.split(".")[0]
+            if mod and mod + ".py" not in mods:
+                mods.append(mod + ".py")
+        elif not stripped:
+            continue
+    missing = [m for m in mods if not (Path(HERE) / m).exists()]
+    if missing:
+        raise SystemExit("callbacks in config.yml but not on disk: %s" % missing)
+    return mods
+
+
+CALLBACK_FILES = _callback_files()
 MANAGED = [
     "hermes-plan",
     "hermes-execute",
