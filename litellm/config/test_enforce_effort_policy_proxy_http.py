@@ -23,18 +23,23 @@ zero hook log lines). This harness drives the REAL HTTP boundary:
      only its gateway and requires a run token and owned-container source.
      T3 substitutes Z.ai; T2 actual ChatGPT bridge interception is complementary.
   4. Probes over HTTP with the master key and asserts:
-       - BINDING: all ten managed aliases + reasoning:false -> HTTP 400
+       - BINDING: all managed aliases + reasoning:false -> HTTP 400
          managed-alias-effort-policy (the exact probe that failed on deploy);
        - strip proof: client effort carriers absent from captured FINAL
-         provider-bound payloads; configured per-deployment effort present;
+         provider-bound payloads; the configured per-deployment effort present
+         in the configured carrier shape (flat `reasoning_effort` for
+         chat-completions backings, nested `reasoning.effort` for the chatgpt
+         bridge) — both derived from the mounted config.yml, never hardcoded,
+         so a lane repoint cannot silently stale the assertions;
        - reject matrix over the real path (residual/unsupported forms);
        - streaming + non-streaming + tool continuation;
        - manual aliases and -zai twins pass through (no policy 400, client
          effort intact in the captured payload);
-       - fallback hop uses ITS OWN config effort (primary xhigh vs heartbeat
-         high captured on the wire, no inheritance);
-       - sibling callbacks still active on the real path (codex_session_id);
-       - config.yml drift checks (alias classification, registration order).
+       - fallback walk: the chain must reach its terminus and the final body
+         must not inherit the primary's effort (the terminus configures none);
+       - sibling callbacks consistent with config.yml registration;
+       - config.yml drift checks (alias classification, registration order,
+         chain targets defined and either managed or effort-free).
      Reasoning-token counts are never used as evidence.
 
 Usage: python3 test_enforce_effort_policy_proxy_http.py [--out DIR] [--keep]
@@ -318,10 +323,64 @@ def captured_since(marker):
         return [c for c in CAPTURES if c["seq"] >= marker]
 
 
+def load_config(container_id):
+    """Parse the MOUNTED config.yml with the pinned runtime's own parser."""
+    parsed = sh(["docker", "exec", container_id, "python", "/app/proxy_http_resources.py",
+                 "/app/config.yml"], timeout=60)
+    if parsed.returncode:
+        raise RuntimeError(f"config parse failed: {parsed.stderr[:500]}")
+    cfg = json.loads(parsed.stdout)
+    return {e["model_name"]: e for e in cfg.get("model_list", [])}, cfg
+
+
+def configured_effort(entries, alias):
+    """(carrier, level) as the DEPLOYMENT configures it — never a hardcoded level.
+
+    Carrier follows the upstream family: chat-completions backings (zai/opencode/
+    openai-compatible) use a flat `extra_body.reasoning_effort`, the chatgpt
+    responses bridge a nested `extra_body.reasoning.effort`. Hardcoding either
+    shape per case is what let this harness rot: after the 2026-11-30 move to the
+    opencode endpoint the flat carrier is correct for the primaries.
+    """
+    params = (entries.get(alias) or {}).get("litellm_params") or {}
+    extra = params.get("extra_body") or {}
+    if "reasoning_effort" in extra:
+        return "flat", extra["reasoning_effort"]
+    nested = extra.get("reasoning")
+    if isinstance(nested, dict) and "effort" in nested:
+        return "nested", nested["effort"]
+    return None, None
+
+
+def effort_expectation(entries, alias):
+    """Assertions for the FINAL provider-bound payload of a managed alias."""
+    carrier, level = configured_effort(entries, alias)
+    if carrier == "flat":
+        return {"reasoning_effort": level, "reasoning": None, "thinking": None}
+    if carrier == "nested":
+        return {"reasoning": {"effort": level}, "reasoning_effort": None, "thinking": None}
+    return {"reasoning_effort": None, "reasoning": None, "thinking": None}
+
+
+def body_matches(body, expected):
+    """(ok, detail) for a body against an expectation map (None = must be absent)."""
+    good, detail = True, ""
+    for key, want in expected.items():
+        got = body.get(key)
+        if want is None:
+            if key in body:
+                good = False
+                detail += f" {key} must be absent, got {got!r}"
+        elif got != want:
+            good = False
+            detail += f" {key}={got!r} != {want!r}"
+    return good, detail
+
+
 # ------------------------------- proof cases ----------------------------------
 
 
-def run_proofs():
+def run_proofs(entries):
     ok = True
 
     # S1 — BINDING: every managed alias + reasoning:false -> policy 400.
@@ -347,44 +406,37 @@ def run_proofs():
         if not caps:
             return check(tag, False, "no provider-bound payload captured")
         body = caps[-1]["body"]
-        good = True
-        detail = f"view={effort_view(body)}"
-        for key, want in expected.items():
-            got = body.get(key)
-            if want is None:
-                if key in body:
-                    good = False
-                    detail += f" {key} must be absent, got {body[key]!r}"
-            elif got != want:
-                good = False
-                detail += f" {key}={got!r} != {want!r}"
-        return check(tag, good, detail)
+        good, detail = body_matches(body, expected)
+        return check(tag, good, f"view={effort_view(body)}" + detail)
 
-    # S2: conflicting client level + opencode thinking -> stripped; execute=high configured.
+    # S2: conflicting client level + opencode thinking -> stripped; the
+    # deployment's OWN configured level reaches the wire (flat carrier for the
+    # opencode-backed lanes).
     ok = strip_case(
         "S2.execute-client-medium+thinking-stripped",
         "hermes-execute",
         {"reasoning_effort": "medium", "thinking": THINKING_OPENCODE},
-        {"reasoning": {"effort": "high"}, "reasoning_effort": None, "thinking": None},
+        effort_expectation(entries, "hermes-execute"),
     ) and ok
 
-    # S3: absent effort -> configured xhigh (plan) reaches the wire.
+    # S3: absent effort -> the configured level reaches the wire.
     ok = strip_case(
-        "S3.plan-absent-effort-configured-xhigh",
+        "S3.plan-absent-effort-configured",
         "hermes-plan",
         {},
-        {"reasoning": {"effort": "xhigh"}, "reasoning_effort": None, "thinking": None},
+        effort_expectation(entries, "hermes-plan"),
     ) and ok
 
-    # S4: conflicting client dict level -> stripped; configured xhigh wins.
+    # S4: conflicting client dict level -> stripped; configured level wins.
     ok = strip_case(
         "S4.plan-client-reasoning-effort-stripped",
         "hermes-plan",
         {"reasoning": {"effort": "low"}},
-        {"reasoning": {"effort": "xhigh"}, "reasoning_effort": None},
+        effort_expectation(entries, "hermes-plan"),
     ) and ok
 
-    # S5: output_config effort popped, residual sub-keys preserved; tasks=high.
+    # S5: output_config effort popped, residual sub-keys preserved; the
+    # deployment's own configured carrier/value still lands.
     marker = len(CAPTURES)
     code, text = http_post(
         {
@@ -396,11 +448,12 @@ def run_proofs():
     )
     if code == 200 and captured_since(marker):
         body = captured_since(marker)[-1]["body"]
+        good, detail = body_matches(body, effort_expectation(entries, "hermes-tasks"))
+        good = good and body.get("output_config") == {"verifiers": {"enabled": True}}
         ok = check(
             "S5.tasks-output_config-residual-preserved",
-            body.get("output_config") == {"verifiers": {"enabled": True}}
-            and body.get("reasoning") == {"effort": "high"},
-            f"output_config={body.get('output_config')!r} reasoning={body.get('reasoning')!r}",
+            good,
+            f"output_config={body.get('output_config')!r} view={effort_view(body)}" + detail,
         ) and ok
     else:
         ok = check("S5.tasks-output_config-residual-preserved", False, f"HTTP {code}: {text[:200]}") and ok
@@ -433,7 +486,7 @@ def run_proofs():
         "S13.plan-extra_body-effort-only-stripped",
         "hermes-plan",
         {"extra_body": {"reasoning_effort": "low"}},
-        {"reasoning": {"effort": "xhigh"}, "reasoning_effort": None},
+        effort_expectation(entries, "hermes-plan"),
     ) and ok
 
     # S14: manual alias passthrough — the policy hook must NOT touch
@@ -494,11 +547,8 @@ def run_proofs():
     stream_ok = code == 200 and "data:" in text and "[DONE]" in text
     if stream_ok and captured_since(marker):
         body = captured_since(marker)[-1]["body"]
-        stream_ok = (
-            body.get("stream") is True
-            and "reasoning_effort" not in body
-            and body.get("reasoning") == {"effort": "high"}
-        )
+        matches, detail = body_matches(body, effort_expectation(entries, "hermes-execute"))
+        stream_ok = body.get("stream") is True and matches
     ok = check("S16.streaming-stripped-sse", stream_ok, f"HTTP {code}: {text[:160]}") and ok
 
     # S17: tool continuation — tools + tool role preserved, client effort gone.
@@ -527,50 +577,56 @@ def run_proofs():
     )
     if code == 200 and captured_since(marker):
         body = captured_since(marker)[-1]["body"]
+        matches, detail = body_matches(body, effort_expectation(entries, "hermes-execute"))
         ok = check(
             "S17.tool-continuation-preserved",
             len(body.get("tools", [])) == 1
             and any(m.get("role") == "tool" for m in body.get("messages", []))
-            and "reasoning_effort" not in body
-            and body.get("reasoning") == {"effort": "high"},
-            f"tools={len(body.get('tools', []))} msgs={len(body.get('messages', []))} view={effort_view(body)}",
+            and matches,
+            f"tools={len(body.get('tools', []))} msgs={len(body.get('messages', []))} "
+            f"view={effort_view(body)}" + detail,
         ) and ok
     else:
         ok = check("S17.tool-continuation-preserved", False, f"HTTP {code}: {text[:200]}") and ok
 
-    # S18: fallback routing — body-conditioned outage: EVERY provider-bound
-    # body carrying the primary's configured xhigh fails (that substring only
-    # occurs on hermes-plan primary hops; the heartbeat hop carries its own
-    # top-level reasoning_effort=high). Whatever the retry count, the chain
-    # must eventually hop and the final body must use the HOP'S OWN config
-    # effort — never the primary's xhigh.
-    marker = len(CAPTURES)
-    RULES.append({"contains": '"xhigh"', "remaining": 12})
-    try:
-        code, text = http_post(
-            {"model": "hermes-plan", "messages": MESSAGES, "max_tokens": 16},
-            timeout=300,
+    # S18: fallback routing — body-conditioned outage keyed on the PRIMARY's
+    # own configured carrier value: every provider-bound body carrying that
+    # value fails, so the chain must walk past the primary and past hop 1 (the
+    # heartbeat twin configures the same value) to its terminus. The final body
+    # must NOT inherit any effort — the terminus configures none.
+    carrier, level = configured_effort(entries, "hermes-plan")
+    if carrier != "flat":
+        ok = check("S18.fallback-per-hop-effort", False,
+                   f"primary carrier is {carrier!r}; this case keys on a flat carrier") and ok
+    else:
+        marker = len(CAPTURES)
+        RULES.append({"contains": f'"{level}"', "remaining": 12})
+        try:
+            code, text = http_post(
+                {"model": "hermes-plan", "messages": MESSAGES, "max_tokens": 16},
+                timeout=300,
+            )
+        finally:
+            RULES.clear()
+        caps = captured_since(marker)
+        primary_hops = [c for c in caps if c["body"].get("reasoning_effort") == level]
+        final = caps[-1]["body"] if caps else {}
+        good = (
+            code == 200
+            and len(primary_hops) >= 1
+            and "reasoning_effort" not in final
+            and not (isinstance(final.get("reasoning"), dict) and final["reasoning"].get("effort"))
         )
-    finally:
-        RULES.clear()
-    caps = captured_since(marker)
-    xhigh_hops = [c for c in caps if isinstance(c["body"].get("reasoning"), dict) and c["body"]["reasoning"].get("effort") == "xhigh"]
-    final = caps[-1]["body"] if caps else {}
-    good = (
-        code == 200
-        and len(xhigh_hops) >= 1
-        and final.get("reasoning_effort") == "high"
-        and not (isinstance(final.get("reasoning"), dict) and final["reasoning"].get("effort") == "xhigh")
-    )
-    ok = check(
-        "S18.fallback-per-hop-effort",
-        good,
-        f"HTTP {code}, hops={len(caps)}, xhigh_hops={len(xhigh_hops)}, final_view={effort_view(final)}",
-    ) and ok
+        ok = check(
+            "S18.fallback-per-hop-effort",
+            good,
+            f"HTTP {code}, hops={len(caps)}, primary_hops={len(primary_hops)}, "
+            f"final_view={effort_view(final)}",
+        ) and ok
     return ok and all(r["status"] == "PASS" for r in RESULTS)
 
 
-def log_evidence_checks(ok, container_id):
+def log_evidence_checks(ok, container_id, cfg):
     logs = sh(["docker", "logs", container_id], timeout=60)
     combined = logs.stdout + logs.stderr
     ok = check(
@@ -578,22 +634,28 @@ def log_evidence_checks(ok, container_id):
         "[enforce_effort_policy]" in combined and ("stripped" in combined or "rejecting" in combined),
         "hook log lines present on the real proxy path",
     ) and ok
-    ok = check(
-        "S20.sibling-codex-session-active",
-        "[codex_session_id] hermes-plan ->" in combined,
-        "sibling callback active in the same container/run",
-    ) and ok
+    callbacks = cfg.get("litellm_settings", {}).get("callbacks", []) or []
+    if any(c.startswith("codex_session_id.") for c in callbacks):
+        ok = check(
+            "S20.sibling-codex-session-active",
+            "[codex_session_id] hermes-plan ->" in combined,
+            "sibling callback active in the same container/run",
+        ) and ok
+    else:
+        # Registered siblings change with the subscription state (codex_session_id
+        # was commented out with the chatgpt groups 2026-11-24). Assert consistency
+        # instead of a log line that cannot exist: a callback absent from config.yml
+        # must not appear in the runtime either.
+        ok = check(
+            "S20.sibling-codex-session-active",
+            "[codex_session_id]" not in combined,
+            "codex_session_id not registered in config.yml — asserting it is also "
+            "inactive at runtime (nothing else to prove for this sibling)",
+        ) and ok
     return ok
 
 
-def drift_checks(ok, container_id):
-    # Parse YAML in the pinned runtime, not in the host/pytest environment.
-    parsed = sh(["docker", "exec", container_id, "python", "/app/proxy_http_resources.py",
-                 "/app/config.yml"], timeout=60)
-    if parsed.returncode:
-        raise RuntimeError(f"config parse failed: {parsed.stderr[:500]}")
-    cfg = json.loads(parsed.stdout)
-    entries = {e["model_name"]: e for e in cfg.get("model_list", [])}
+def drift_checks(ok, entries, cfg):
     missing = sorted(set(MANAGED) - set(entries))
     ok = check("S21.managed-aliases-exist", not missing, f"missing={missing}") and ok
     unclassified = sorted(
@@ -606,11 +668,21 @@ def drift_checks(ok, container_id):
         callbacks[-1:] == ["enforce_effort_policy.effort_policy_handler"],
         f"callbacks={callbacks}",
     ) and ok
+    # Chain hops must either be a managed alias or a defined, effort-free
+    # terminus (since 2026-12-01 the chains end at the concrete
+    # deepseek-v4-flash alias instead of a managed hermes-fallback). A target
+    # that is undefined, or effort-carrying but unmanaged, is drift.
     fallbacks = cfg.get("litellm_settings", {}).get("fallbacks", [])
     stray = []
     for entry in fallbacks:
         for source, targets in entry.items():
-            stray += [t for t in targets if t not in MANAGED]
+            for target in targets:
+                if target in MANAGED:
+                    continue
+                if target not in entries:
+                    stray.append(f"{target} (undefined)")
+                elif configured_effort(entries, target)[0] is not None:
+                    stray.append(f"{target} (effort-carrying hop must be managed)")
     ok = check("S24.fallback-targets-managed", not stray, f"stray={stray}") and ok
     return ok
 
@@ -674,9 +746,10 @@ def main(argv=None):
             logs = sh(["docker", "logs", owner.container_id], timeout=60)
             print((logs.stdout + logs.stderr)[-2000:])
         else:
-            ok = run_proofs()
-            ok = log_evidence_checks(ok, owner.container_id) and ok
-            ok = drift_checks(ok, owner.container_id) and ok
+            entries, cfg = load_config(owner.container_id)
+            ok = run_proofs(entries)
+            ok = log_evidence_checks(ok, owner.container_id, cfg) and ok
+            ok = drift_checks(ok, entries, cfg) and ok
             exit_code = 0 if ok else 1
     except Exception as exc:
         check("T0.harness-error", False, str(exc))
