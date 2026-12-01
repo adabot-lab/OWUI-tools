@@ -266,15 +266,33 @@ def build_scratch_config(cap_base):
     text = text.replace("chatgpt/gpt-6-luna", "zai/glm-5.3")
     text = text.replace("chatgpt/gpt-6-astra", "zai/glm-5.3")
     text = text.replace("mode: responses", "mode: chat")
-    # Inline deepseek api_base -> capture server (zai lanes follow the
-    # ZAI_API_BASE env var, set on the container below).
-    text = text.replace("https://api.deepseek.com/v1", cap_base + "/v1")
+    # Every provider-bound api_base must point at the capture server: the scratch
+    # container sits on an internal bridge with no external routing, so a
+    # forgotten upstream does not error loudly — it fails and the request walks
+    # the fallback chain, and the capture then shows a HOP's payload while the
+    # case believes it is asserting the primary's. (That is exactly how the
+    # opencode Go lanes silently proved the heartbeat twins until 2026-12-01.)
+    # zai lanes follow the ZAI_API_BASE env var, set on the container below.
+    for upstream in (
+        "https://opencode.ai/inference/go/openai/v1",
+        "https://api.deepseek.com/v1",
+    ):
+        text = text.replace(upstream, cap_base + "/v1")
     residual = [
         line
         for line in text.splitlines()
         if "chatgpt/" in line.split("#", 1)[0]
     ]
     assert not residual, f"scratch config still references chatgpt backings: {residual[:3]}"
+    external = [
+        line.strip()
+        for line in text.splitlines()
+        if "api_base:" in line.split("#", 1)[0]
+        and "http" in line
+        and cap_base not in line
+        and "ZAI_API_BASE" not in line
+    ]
+    assert not external, f"scratch config still has external api_base lines: {external[:3]}"
     return text
 
 
@@ -380,7 +398,7 @@ def body_matches(body, expected):
 # ------------------------------- proof cases ----------------------------------
 
 
-def run_proofs(entries):
+def run_proofs(entries, cfg):
     ok = True
 
     # S1 — BINDING: every managed alias + reasoning:false -> policy 400.
@@ -589,40 +607,58 @@ def run_proofs(entries):
     else:
         ok = check("S17.tool-continuation-preserved", False, f"HTTP {code}: {text[:200]}") and ok
 
-    # S18: fallback routing — body-conditioned outage keyed on the PRIMARY's
-    # own configured carrier value: every provider-bound body carrying that
-    # value fails, so the chain must walk past the primary and past hop 1 (the
-    # heartbeat twin configures the same value) to its terminus. The final body
-    # must NOT inherit any effort — the terminus configures none.
-    carrier, level = configured_effort(entries, "hermes-plan")
-    if carrier != "flat":
+    # S18: fallback routing — the outage is keyed on the SOURCE lane's own
+    # configured carrier value, so it must be a lane whose level differs from
+    # its first hop's (otherwise the rule blocks the hop too and the chain never
+    # advances). hermes-tasks (low) -> hermes-heartbeat-tasks (high) is that
+    # pair; the rule matches only the primary's "low".
+    fallbacks_cfg = cfg.get("litellm_settings", {}).get("fallbacks") or []
+    source = None
+    for entry in fallbacks_cfg:
+        for src, targets in entry.items():
+            if src not in MANAGED or not targets:
+                continue
+            _, src_level = configured_effort(entries, src)
+            _, hop_level = configured_effort(entries, targets[0])
+            if src_level is not None and src_level != hop_level:
+                source, hop_target, hop_level0 = src, targets[0], hop_level
+                break
+        if source:
+            break
+    if not source:
         ok = check("S18.fallback-per-hop-effort", False,
-                   f"primary carrier is {carrier!r}; this case keys on a flat carrier") and ok
+                   "no chain whose primary level differs from hop 1; cannot key an outage") and ok
     else:
-        marker = len(CAPTURES)
-        RULES.append({"contains": f'"{level}"', "remaining": 12})
-        try:
-            code, text = http_post(
-                {"model": "hermes-plan", "messages": MESSAGES, "max_tokens": 16},
-                timeout=300,
+        src_carrier, src_level = configured_effort(entries, source)
+        if src_carrier != "flat":
+            ok = check("S18.fallback-per-hop-effort", False,
+                       f"{source} carrier is {src_carrier!r}; this case keys on a flat carrier") and ok
+        else:
+            marker = len(CAPTURES)
+            RULES.append({"contains": f'"{src_level}"', "remaining": 6})
+            try:
+                code, text = http_post(
+                    {"model": source, "messages": MESSAGES, "max_tokens": 16},
+                    timeout=300,
+                )
+            finally:
+                RULES.clear()
+            caps = captured_since(marker)
+            primary_hops = [c for c in caps if c["body"].get("reasoning_effort") == src_level]
+            final = caps[-1]["body"] if caps else {}
+            good = (
+                code == 200
+                and len(primary_hops) >= 1
+                and len(caps) > len(primary_hops)
+                and final.get("reasoning_effort") == hop_level0
+                and final.get("reasoning_effort") != src_level
             )
-        finally:
-            RULES.clear()
-        caps = captured_since(marker)
-        primary_hops = [c for c in caps if c["body"].get("reasoning_effort") == level]
-        final = caps[-1]["body"] if caps else {}
-        good = (
-            code == 200
-            and len(primary_hops) >= 1
-            and "reasoning_effort" not in final
-            and not (isinstance(final.get("reasoning"), dict) and final["reasoning"].get("effort"))
-        )
-        ok = check(
-            "S18.fallback-per-hop-effort",
-            good,
-            f"HTTP {code}, hops={len(caps)}, primary_hops={len(primary_hops)}, "
-            f"final_view={effort_view(final)}",
-        ) and ok
+            ok = check(
+                "S18.fallback-per-hop-effort",
+                good,
+                f"{source} -> {hop_target}: HTTP {code}, hops={len(caps)}, "
+                f"primary_hops={len(primary_hops)}, final_view={effort_view(final)}",
+            ) and ok
     return ok and all(r["status"] == "PASS" for r in RESULTS)
 
 
@@ -747,7 +783,7 @@ def main(argv=None):
             print((logs.stdout + logs.stderr)[-2000:])
         else:
             entries, cfg = load_config(owner.container_id)
-            ok = run_proofs(entries)
+            ok = run_proofs(entries, cfg)
             ok = log_evidence_checks(ok, owner.container_id, cfg) and ok
             ok = drift_checks(ok, entries, cfg) and ok
             exit_code = 0 if ok else 1
