@@ -88,12 +88,12 @@ def test_no_carriers_is_noop():
 
 def test_non_member_groups_untouched():
     others = [
-        "hermes-fallback",  # openai/deepseek backing
+        "hermes-vision",  # openai/deepseek backing
         "hermes-heartbeat-plan",  # zai backing
         "hermes-heartbeat-execute",
         "hermes-plan-zai",  # rollback twin, zai backing
         "zai-glm-5.3-flash",
-        "deepseek-v4-flash(0.14/0.28)",
+        "deepseek-v4-flash",
         "openrouter-zai-glm-4.5-air-free",
         "chatgpt-gpt-6.1-sol",
         "totally-unknown-model",

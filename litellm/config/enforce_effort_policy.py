@@ -90,7 +90,6 @@ MANAGED_GROUPS = frozenset(
         "hermes-heartbeat-execute",
         "hermes-heartbeat-tasks",
         "hermes-vision",
-        "hermes-fallback",
     }
 )
 

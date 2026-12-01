@@ -104,7 +104,7 @@ HEARTBEAT_LANES = ("hermes-heartbeat-plan", "hermes-heartbeat-execute", "hermes-
 EXPECTED_PRIMARY = {
     "hermes-plan": ("glm-5.3", "high"),
     "hermes-execute": ("deepseek-v4.1-flash", "high"),
-    "hermes-tasks": ("glm-5.3-flash", "high"),
+    "hermes-tasks": ("deepseek-v4.1-flash", "low"),
 }
 EXPECTED_ZAI_HIGH = {
     "hermes-coding-plan": "glm-5.3",
@@ -113,12 +113,15 @@ EXPECTED_ZAI_HIGH = {
     "hermes-heartbeat-execute": "glm-5.3-flash",
     "hermes-heartbeat-tasks": "glm-5.3-flash",
 }
-EXPECTED_FALLBACK = ("deepseek-flash", "high")
+# Chain hop 2 since 2026-12-01: the CONCRETE direct-DeepSeek alias (hermes-fallback
+# retired). No effort pin in config.yml -> no client-facing effort carrier in the
+# outbound body; the upstream default applies. None = "no effort carrier".
+EXPECTED_FALLBACK = ("deepseek-v4-flash", None)
 # hermes-vision: opencode deepseek-v4.1-flash at effort low (2026-11-29 swap;
 # earlier: mistral/zai-glm-5-3-flash low, and before that the deepseek-flash
 # empty-effort view) — same backing as hermes-execute for prompt-cache reuse.
 EXPECTED_VISION = ("deepseek-v4.1-flash", "low")
-NON_MANAGED_LANES = ("zai-glm-5.3", "zai-glm-5.3-flash", "deepseek-v4-flash(0.14/0.28)")
+NON_MANAGED_LANES = ("zai-glm-5.3", "zai-glm-5.3-flash", "deepseek-v4-flash")
 
 BASE_MESSAGES = [
     {"role": "system", "content": "You are a test agent. Be terse."},
@@ -159,8 +162,6 @@ def _dummy_base(alias):
         return f"http://dpr-{alias}.invalid"
     if alias in HEARTBEAT_LANES:
         return f"http://dhp-{alias}.invalid"
-    if alias == "hermes-fallback":
-        return "http://dhf-hermes-fallback.invalid"
     safe = re.sub(r"[^a-z0-9-]+", "-", alias.lower()).strip("-")
     return f"http://ddir-{safe}.invalid"
 
@@ -435,7 +436,10 @@ async def runtime_main():
                 and body.get("model") == backing
                 and body.get("reasoning_effort") == effort
                 and "reasoning" not in body
-                and client not in _effort_view(body).values()
+                # A client value that COINCIDES with the configured level cannot
+                # be told apart from the deployment's own carrier; the equal-effort
+                # assertion above is the binding check in that case.
+                and (client == effort or client not in _effort_view(body).values())
             )
             check(
                 f"B/{alias}/client-{client}",
@@ -491,35 +495,25 @@ async def runtime_main():
                 and not _dummy_caps(r),
                 f"reject={rej}",
             )
-    # reasoning-summary split: mistral-backed primary proceeds (carrier
-    # strip-cleaned pre-policy), zai-backed heartbeat rejects.
-    r = await run_case(callbacks, litellm, cfg, "hermes-execute", extra={"reasoning": {"summary": "auto"}})
-    cap = _primary_cap(r, "hermes-execute", EXPECTED_PRIMARY["hermes-execute"][0])
-    check(
-        "C/hermes-execute/reasoning-summary",
-        r["reject"] is None
-        and cap is not None
-        and cap["body"].get("model") == EXPECTED_PRIMARY["hermes-execute"][0]
-        and "reasoning" not in cap["body"]
-        and cap["body"].get("reasoning_effort") == "high",
-        f"strip-cleaned proceed: reject={r['reject']} "
-        f"model={cap['body'].get('model') if cap else '?'} "
-        f"effort={cap['body'].get('reasoning_effort') if cap else '?'}",
-    )
-    r = await run_case(
-        callbacks, litellm, cfg, "hermes-heartbeat-plan",
-        extra={"reasoning": {"summary": "auto"}},
-    )
-    rej = r["reject"]
-    check(
-        "C/hermes-heartbeat-plan/reasoning-summary",
-        bool(rej)
-        and rej["status_code"] == 400
-        and isinstance(rej["detail"], dict)
-        and rej["detail"].get("error") == "managed-alias-effort-policy"
-        and not _dummy_caps(r),
-        f"reject={rej}",
-    )
+    # reasoning-summary: residual carrier after the effort sub-key is popped.
+    # No managed alias is mistral-backed any more (hermes-execute left the
+    # mistral strip set with the 2026-11-29 opencode swap), so
+    # strip_mistral_reasoning no longer pre-cleans the primary and the policy
+    # rejects the residual — verified against pristine HEAD 2026-12-01, where
+    # this case already failed 400 after the swap; assertion realigned here.
+    for alias in ("hermes-execute", "hermes-heartbeat-plan"):
+        r = await run_case(callbacks, litellm, cfg, alias, extra={"reasoning": {"summary": "auto"}})
+        rej = r["reject"]
+        check(
+            f"C/{alias}/reasoning-summary",
+            bool(rej)
+            and rej["status_code"] == 400
+            and isinstance(rej["detail"], dict)
+            and rej["detail"].get("error") == "managed-alias-effort-policy"
+            and rej["detail"].get("reason") == "non-effort-residual"
+            and not _dummy_caps(r),
+            f"reject={rej}",
+        )
 
     # ---- D. every other managed alias obeys policy --------------------------
     for alias, backing in EXPECTED_ZAI_HIGH.items():
@@ -537,17 +531,6 @@ async def runtime_main():
             and "thinking" not in body,
             f"model={body.get('model')} effort view={ev}",
         )
-    r = await run_case(callbacks, litellm, cfg, "hermes-fallback", extra={"reasoning_effort": "medium"})
-    lane_caps = _find_caps(r, host="dhf-hermes-fallback.invalid")
-    body = lane_caps[-1]["body"] if lane_caps else {}
-    ev = _effort_view(body)
-    check(
-        "D/hermes-fallback",
-        lane_caps and body.get("model") == EXPECTED_FALLBACK[0]
-        and ev.get("reasoning_effort") == EXPECTED_FALLBACK[1]
-        and "medium" not in ev.values(),
-        f"model={body.get('model')} effort view={ev}",
-    )
     r = await run_case(callbacks, litellm, cfg, "hermes-vision", extra={"reasoning_effort": "medium"})
     lane_caps = _find_caps(r, host=_dummy_base("hermes-vision").split("/")[2])
     body = lane_caps[-1]["body"] if lane_caps else {}
@@ -562,13 +545,18 @@ async def runtime_main():
     )
 
     # ---- E. fallback routing: per-hop own effort, no inheritance ------------
-    for alias, hop1 in (
-        ("hermes-plan", "hermes-heartbeat-plan"),
-        ("hermes-execute", "hermes-heartbeat-execute"),
+    # Every non-heartbeat lane chains twice: heartbeat twin (zai, high) then the
+    # concrete direct-DeepSeek alias (no effort carrier -> upstream default).
+    # A DIRECT heartbeat request must NOT fall back (checked in G below).
+    for alias, hop1, primary_model, primary_effort in (
+        ("hermes-plan", "hermes-heartbeat-plan", EXPECTED_PRIMARY["hermes-plan"][0], "high"),
+        ("hermes-execute", "hermes-heartbeat-execute", EXPECTED_PRIMARY["hermes-execute"][0], "high"),
+        ("hermes-tasks", "hermes-heartbeat-tasks", EXPECTED_PRIMARY["hermes-tasks"][0], "low"),
+        ("hermes-vision", "hermes-heartbeat-tasks", EXPECTED_VISION[0], EXPECTED_VISION[1]),
     ):
         primary_host = _dummy_base(alias).split("/")[2]
         hop1_host = _dummy_base(hop1).split("/")[2]
-        hop2_host = "dhf-hermes-fallback.invalid"
+        hop2_host = _dummy_base(EXPECTED_FALLBACK[0]).split("/")[2]
         r = await run_case(
             callbacks, litellm, cfg, alias,
             extra={"reasoning_effort": "medium"},
@@ -578,24 +566,25 @@ async def runtime_main():
         by_host = {}
         for c in caps:
             by_host.setdefault(c["host"], []).append(c)
-        # All lanes are dummy-host lanes now (mistral/zai backings); the primary
-        # capture is selected by outbound body model, both hops by host.
-        cap = _primary_cap(r, alias, EXPECTED_PRIMARY[alias][0])
+        # All lanes are dummy-host lanes now; the primary capture is selected by
+        # outbound body model, both hops by host.
+        cap = _primary_cap(r, alias, primary_model)
         primary_body = cap["body"] if cap else {}
         hop1_body = (by_host.get(hop1_host) or [{}])[-1]["body"]
         hop2_body = (by_host.get(hop2_host) or [{}])[-1]["body"]
         order = [c["host"].split("-")[0] for c in caps]
         ok = (
-            primary_body.get("model") == EXPECTED_PRIMARY[alias][0]
-            and primary_body.get("reasoning_effort") == EXPECTED_PRIMARY[alias][1]
+            primary_body.get("model") == primary_model
+            and primary_body.get("reasoning_effort") == primary_effort
             and "reasoning" not in primary_body
             and hop1_body.get("reasoning_effort") == "high"
             and "xhigh" not in json.dumps(hop1_body)
             and "reasoning" not in hop1_body
             and hop2_body.get("model") == EXPECTED_FALLBACK[0]
-            and hop2_body.get("reasoning_effort") == "high"
+            and "reasoning_effort" not in hop2_body
             and "xhigh" not in json.dumps(hop2_body)
-            and {"dhp", "dhf"} <= set(order)
+            and "reasoning" not in hop2_body
+            and {"dhp", "ddir"} <= set(order)
         )
         check(
             f"E/{alias}-chain",
@@ -604,6 +593,20 @@ async def runtime_main():
             f"{primary_body.get('reasoning_effort')} "
             f"hop1={hop1_body.get('model')}/{hop1_body.get('reasoning_effort')} "
             f"hop2={hop2_body.get('model')}/{hop2_body.get('reasoning_effort')}",
+        )
+
+    # ---- E2. a DIRECT heartbeat request must NOT fall back ------------------
+    # No `hermes-heartbeat-*` key in litellm_settings.fallbacks and no "*"
+    # catch-all: the requested group resolves to no chain, so a zai outage
+    # fails the call instead of burning DeepSeek PAYG.
+    for hb in ("hermes-heartbeat-plan", "hermes-heartbeat-execute", "hermes-heartbeat-tasks"):
+        hb_host = _dummy_base(hb).split("/")[2]
+        r = await run_case(callbacks, litellm, cfg, hb, fail_hosts={hb_host})
+        hosts = sorted({c["host"] for c in _dummy_caps(r)})
+        check(
+            f"E2/{hb}-no-fallback",
+            hosts == [hb_host],
+            f"hosts attempted={hosts} (a fallback hop would add dhp-/ddir-)",
         )
 
     # ---- F. non-managed immunity vs no-hook baseline ------------------------

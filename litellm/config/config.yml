@@ -72,8 +72,9 @@ model_list:
   # Primary lanes moved to the OpenCode Go endpoint (OPENCODE_API_KEY,
   # https://opencode.ai/inference/go/openai/v1; deployed 2026-11-30, user-directed
   # — Mistral Vibe key unfunded, the four mistral-vibe-* manual aliases parked
-  # below). Heartbeat lanes stay on the direct Z.ai key; 2-hop fallback chains
-  # unchanged (names unchanged).
+  # below). Heartbeat lanes stay on the direct Z.ai key. 2-hop fallback chains
+  # now end at the CONCRETE deepseek-v4-flash alias (2026-12-01); hermes-fallback
+  # was retired the same day (no consumer referenced it).
   # Effort carriers: GLM/DeepSeek lanes use extra_body.reasoning_effort
   # (chat-completions wire). Top-level reasoning_effort from clients is
   # stripped for these IDs by enforce_effort_policy (plan 261031).
@@ -91,22 +92,23 @@ model_list:
   # .209 until oracle litellm/.env gains the key (env-absent = call-time fail).
   - model_name: hermes-tasks
     litellm_params:
-      # Swapped mistral/zai-glm-5-3-flash -> opencode Go 2026-11-29, amended to
-      # the Go endpoint 2026-11-30 (prep-day base URL was the pay-as-you-go
-      # provider — 402s on a Go-only key).
-      # Rollback: mistral/zai-glm-5-3-flash (parked mistral-vibe-glm-5.3-flash twin).
-      model: openai/glm-5.3-flash
+      # 2026-12-01 (user-directed): opencode Go deepseek-v4.1-flash at effort
+      # LOW — was opencode Go glm-5.3-flash at high. This is every profile's
+      # delegation.model, so subagent children run here at low. Multimodal
+      # upstream, but the lane carries task-grade work only.
+      # Rollback: openai/glm-5.3-flash @ opencode Go, effort high.
+      model: openai/deepseek-v4.1-flash
       api_base: https://opencode.ai/inference/go/openai/v1
       api_key: os.environ/OPENCODE_API_KEY
       drop_params: true
       extra_headers:
-        x-opencode-session: c28c4d7a-e8b5-49a0-874f-056090a65841
+        x-opencode-session: f0f2f7c1-6a3c-4d3e-9b7e-4e2a1b8c6d51
       extra_body:
-        reasoning_effort: high
+        reasoning_effort: low
       # Go rates (opencode.ai/inference/go/v1/models, checked 2026-11-30)
-      input_cost_per_token: 0.00000015         # $0.15 / 1M
-      output_cost_per_token: 0.0000005         # $0.50 / 1M
-      cache_read_input_token_cost: 0.00000003  # $0.03 / 1M cached
+      input_cost_per_token: 0.00000015          # $0.15 / 1M off-peak (peak $0.30)
+      output_cost_per_token: 0.0000006          # $0.60 / 1M off-peak (peak $1.20)
+      cache_read_input_token_cost: 0.000000003  # $0.003 / 1M cached
 
   - model_name: hermes-plan
     litellm_params:
@@ -205,24 +207,11 @@ model_list:
       output_cost_per_token: 0.0000006           # $0.60 / 1M off-peak (peak $1.20)
       cache_read_input_token_cost: 0.000000003   # $0.003 / 1M cached
 
-  # Virtual alias for the hermes fallback tier (fallback_providers #1 in all
-  # hermes configs, via LITELLM_FALLBACK_API_KEY). Backing swappable HERE —
-  # same params as hermes-vision / deepseek-flash above.
-  - model_name: hermes-fallback
-    litellm_params:
-      model: openai/deepseek-flash
-      api_base: https://api.deepseek.com/v1
-      api_key: os.environ/DEEPSEEK_API_KEY
-      drop_params: true
-      extra_body:
-        reasoning_effort: high   # explicit pin 2026-10-31 (user-directed; deepseek
-                                 # default is high too — pin survives an upstream
-                                 # default change). Serves full agent lanes on failover.
-      # pricing = deepseek-flash off-peak (checked 2026-10-13, same schedule
-      # as hermes-vision above; peak x2 calls under-count in spend logs)
-      input_cost_per_token: 0.00000015          # $0.15 / 1M off-peak (peak $0.30)
-      output_cost_per_token: 0.0000006          # $0.60 / 1M off-peak (peak $1.20)
-      cache_read_input_token_cost: 0.000000003  # $0.003 / 1M cache-hit (peak $0.006)
+  # hermes-fallback RETIRED 2026-12-01 (user-directed): no consumer referenced
+  # it — Hermes-side model failover lives entirely in the proxy chains and the
+  # profiles' only `fallback_providers` entry is the daBig llama.cpp last
+  # resort — so the proxy chains point at the concrete deepseek-v4-flash alias
+  # directly. Re-adding it would be a plain entry + allowlist write.
 
   # ---- Heartbeat lane twins (2026-10-31, user-directed) ----
   # Z.ai backings retained independently of the ChatGPT primary lanes. Two roles:
@@ -267,7 +256,7 @@ model_list:
 
   # ==================== OPENROUTER ====================
 
-  - model_name: openrouter-deepseek-v4-flash(0.14/0.28)
+  - model_name: openrouter-deepseek-v4-flash
     litellm_params:
       model: openrouter/deepseek/deepseek-v4-flash
       api_key: os.environ/OPENROUTER_API_KEY
@@ -279,10 +268,13 @@ model_list:
   # v4 pricing (checked 2026-08-31, api-docs.deepseek.com/quick_start/pricing):
   # PEAK Mon-Fri 01:00-04:00 & 06:00-10:00 UTC = 2x off-peak; all else off-peak.
   # Static costs encode OFF-PEAK (scheduled LLM usage targets off-peak; litellm
-  # cannot vary price by time of day). Alias names keep their (now stale) price
-  # suffixes — referenced as fallback model in hermes global + 6 profile configs.
+  # cannot vary price by time of day). Price suffixes dropped from BOTH flash
+  # alias names 2026-12-01 (user-directed; prices live in these comments and the
+  # vault table). deepseek-v4-flash is also the LAST HOP of every proxy fallback
+  # chain (see litellm_settings.fallbacks) and carries NO effort pin, so it
+  # serves those hops at the upstream default (high).
 
-  - model_name: deepseek-v4-flash(0.14/0.28)
+  - model_name: deepseek-v4-flash
     litellm_params:
       model: deepseek/deepseek-v4-flash
       api_key: os.environ/DEEPSEEK_API_KEY
@@ -382,6 +374,24 @@ model_list:
       drop_params: true
       extra_headers:
         x-opencode-session: bbf96a4c-f6fa-4a4d-a3ca-e55a1704b64d
+
+  # Hy4 flash (id hy4-flash, canonical tencent/hy4-flash): Go-subscription
+  # model, 1M ctx / 64k max output, text+image in, reasoning enum none|high,
+  # implicit cache. Manual alias — NO effort pin (client-controlled, same class
+  # as opencode-beam-free): not in MANAGED_GROUPS, so client carriers pass
+  # through and the upstream default applies.
+  # Prices: Go rates (opencode.ai/inference/go/v1/models, checked 2026-12-01).
+  - model_name: opencode-hy4-flash
+    litellm_params:
+      model: openai/hy4-flash
+      api_base: https://opencode.ai/inference/go/openai/v1
+      api_key: os.environ/OPENCODE_API_KEY
+      drop_params: true
+      extra_headers:
+        x-opencode-session: 8c1d5e2a-3f47-4b96-a0d8-1e6b9c2f7a34
+      input_cost_per_token: 0.00000007          # $0.07 / 1M
+      output_cost_per_token: 0.000000281        # $0.281 / 1M
+      cache_read_input_token_cost: 0.000000003  # $0.003 / 1M cached
 
   # --- Voxtral audio: TTS + batch STT (added 2026-11-12, config-only; the
   # litellm pin stays v1.103.2 — TTS needs >= v1.102.0, batch STT older) ---
@@ -493,24 +503,31 @@ general_settings:
 litellm_settings:
     modify_params: true            # Auto-handle missing reasoning_content/thinking_blocks in multi-turn conversations
     check_provider_endpoint: true   # Queries upstream provider's /models endpoint to resolve wildcards (e.g. openai/*)
-    # Production failover — 2-hop chains since 2026-10-31 (user-directed):
-    # primary zai lane -> heartbeat twin (same upstream, separate deployment =
-    # separate cooldown bucket) -> hermes-fallback (openai/deepseek-flash,
-    # pay-per-token) INSIDE the proxy. hermes-heartbeat-* deliberately get NO
-    # chain of their own: if zai is out, heartbeat calls fail instead of
-    # silently burning deepseek PAYG. Ordered in-list iteration verified on
-    # litellm v1.103.2 (router_utils/fallback_event_handlers.py::
-    # run_async_fallback `for mg in fallback_model_group`, first success wins;
-    # a hop with no fallback entry propagates to the next list entry).
-    # hermes-vision gets no chain: it IS deepseek-flash already.
+    # Production failover — 2-hop chains (user-directed; rewired 2026-12-01):
+    # non-heartbeat lane -> heartbeat twin (same upstream, separate deployment =
+    # separate cooldown bucket) -> deepseek-v4-flash (the CONCRETE direct-DeepSeek
+    # alias, api.deepseek.com, pay-per-token; NOT the openrouter-backed twin)
+    # INSIDE the proxy. hermes-fallback was retired 2026-12-01 — the chains end
+    # at the concrete alias, which carries no effort pin, so hop 2 runs at the
+    # upstream default (high); hop 1 keeps each heartbeat entry's own effort.
+    # hermes-heartbeat-* deliberately get NO chain of their own: fallback lookup
+    # is keyed on the REQUESTED model group, and with no entry for a heartbeat
+    # group (and no "*" catch-all) a direct heartbeat request has no fallback —
+    # zai outage fails the call instead of silently burning deepseek PAYG. A hop
+    # inside an originating lane's chain still walks that lane's list; ordered
+    # in-list iteration verified on the pinned router source (v1.109.0
+    # router_utils/fallback_event_handlers.py: get_fallback_model_group exact ->
+    # stripped -> provider-prefixed -> "*", run_async_fallback first success
+    # wins, attempted_targets prevents cycles).
     # `fallbacks:` is a LIST of single-key mappings. Failover/recovery pings
     # via fallback_notify.py (gotify).
     fallbacks:
-      - hermes-plan: ["hermes-heartbeat-plan", "hermes-fallback"]
-      - hermes-execute: ["hermes-heartbeat-execute", "hermes-fallback"]
-      - hermes-tasks: ["hermes-heartbeat-tasks", "hermes-fallback"]
-      - hermes-coding-plan: ["hermes-heartbeat-plan", "hermes-fallback"]
-      - hermes-coding-execute: ["hermes-heartbeat-execute", "hermes-fallback"]
+      - hermes-plan: ["hermes-heartbeat-plan", "deepseek-v4-flash"]
+      - hermes-execute: ["hermes-heartbeat-execute", "deepseek-v4-flash"]
+      - hermes-tasks: ["hermes-heartbeat-tasks", "deepseek-v4-flash"]
+      - hermes-vision: ["hermes-heartbeat-tasks", "deepseek-v4-flash"]
+      - hermes-coding-plan: ["hermes-heartbeat-plan", "deepseek-v4-flash"]
+      - hermes-coding-execute: ["hermes-heartbeat-execute", "deepseek-v4-flash"]
     num_retries: 3                  # Default number of retries per request before giving up
     request_timeout: 300            # Max total time (seconds) for any request before timing out
     cooldown_time: 600              # how long to skip a deployment after too many failures

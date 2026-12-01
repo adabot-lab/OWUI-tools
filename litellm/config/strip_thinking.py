@@ -32,7 +32,7 @@ class StripThinkingHandler(CustomLogger):
     Scope: ONLY the zai-backed model groups enumerated in ZAI_GROUPS — keep
     in sync with config.yml deployments whose litellm_params.model starts
     with `zai/` (test_strip_thinking.py enforces this). Everything else —
-    deepseek-backed hermes-vision / hermes-fallback, openrouter-z-ai/* and
+    deepseek-backed hermes-vision / deepseek-v4-flash, openrouter-z-ai/* and
     openrouter-zai-* (openrouter transform), bare deepseek/groq/etc. — is
     untouched. Exact membership match, deliberately NOT substring matching:
     "openrouter-zai-glm-4.5-air-free" contains "zai-glm" and must NOT hit.

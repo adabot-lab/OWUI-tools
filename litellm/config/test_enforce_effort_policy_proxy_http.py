@@ -87,7 +87,6 @@ MANAGED = [
     "hermes-heartbeat-execute",
     "hermes-heartbeat-tasks",
     "hermes-vision",
-    "hermes-fallback",
 ]
 THINKING_OPENCODE = {"type": "enabled", "clear_thinking": False}
 MESSAGES = [{"role": "user", "content": "Reply with the single word: ok"}]
@@ -375,7 +374,7 @@ def run_proofs():
 
     # S7-S12: reject matrix over the REAL path (must 400, never silently pass).
     rejects = [
-        ("S7.fallback-residual-reasoning-400", "hermes-fallback", {"reasoning": {"effort": "low", "summary": "auto"}}, "non-effort-residual"),
+        ("S7.fallback-residual-reasoning-400", "hermes-vision", {"reasoning": {"effort": "low", "summary": "auto"}}, "non-effort-residual"),
         ("S8.vision-output_config-type-400", "hermes-vision", {"output_config": "high"}, "unsupported-type"),
         ("S9.plan-extra_body-residual-400", "hermes-plan", {"extra_body": {"foo": 1}}, "residual-keys"),
         ("S10.plan-reasoning-type-400", "hermes-plan", {"reasoning": "high"}, "unsupported-type"),

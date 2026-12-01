@@ -62,21 +62,25 @@ MANAGED = [
     "hermes-heartbeat-execute",
     "hermes-heartbeat-tasks",
     "hermes-vision",
-    "hermes-fallback",
 ]
+
+# Fallback targets that are deliberately NOT managed aliases: the concrete
+# direct-DeepSeek lane that ends every chain (2026-12-01). It carries no effort
+# pin in config.yml, so a hop there runs at DeepSeek's default (high) and stays
+# client-controlled — it is a plain upstream alias, not an effort lane.
+NON_MANAGED_FALLBACK_TARGETS = frozenset({"deepseek-v4-flash"})
 
 # Frozen effort-encoding map: alias -> (backing prefix, carrier path or None,
 # expected level or None). Mismatch = FAIL (drift test e).
 EXPECTED_EFFORT = {
     "hermes-plan": ("openai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-execute": ("openai/", ("extra_body", "reasoning_effort"), "high"),
-    "hermes-tasks": ("openai/", ("extra_body", "reasoning_effort"), "high"),
+    "hermes-tasks": ("openai/", ("extra_body", "reasoning_effort"), "low"),
     "hermes-coding-plan": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-coding-execute": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-heartbeat-plan": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-heartbeat-execute": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-heartbeat-tasks": ("zai/", ("extra_body", "reasoning_effort"), "high"),
-    "hermes-fallback": ("openai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-vision": ("openai/", ("extra_body", "reasoning_effort"), "low"),
 }
 
@@ -187,12 +191,12 @@ def test_reasoning_non_dict_rejected():
 
 
 def test_output_config_effort_popped_residual_preserved():
-    d = _base("hermes-fallback", output_config={"effort": "high"})
+    d = _base("hermes-vision", output_config={"effort": "high"})
     out = _run(d)
     assert "output_config" not in out
 
     verifiers = {"max_output_tokens": 4096}
-    d = _base("hermes-fallback", output_config={"effort": "high", "verifiers": verifiers})
+    d = _base("hermes-vision", output_config={"effort": "high", "verifiers": verifiers})
     out = _run(d)
     assert out["output_config"] == {"verifiers": verifiers}, "residual sub-keys must be preserved"
     assert "effort" not in out["output_config"]
@@ -275,7 +279,7 @@ def test_non_managed_passthrough_byte_identical():
         "hermes-tasks-zai",
         "zai-glm-5.3",
         "glm-5.3-flash",
-        "deepseek-v4-flash(0.14/0.28)",
+        "deepseek-v4-flash",
         "deepseek-v4-pro(0.435/0.87)",
         "openrouter-zai-glm-4.7(0.38/1.98)",
         "mistral-vibe-glm-5.3-flash",
@@ -547,8 +551,8 @@ def test_fallback_targets_are_managed():
     for entry in fallbacks:
         assert isinstance(entry, dict) and len(entry) == 1, entry
         for source, targets in entry.items():
-            stray = sorted(set(targets) - set(MANAGED))
-            assert not stray, f"fallback chain {source} targets non-managed alias(es): {stray}"
+            stray = sorted(set(targets) - set(MANAGED) - NON_MANAGED_FALLBACK_TARGETS)
+            assert not stray, f"fallback chain {source} targets unclassified alias(es): {stray}"
 
 
 def test_registration_line_present_and_last():
