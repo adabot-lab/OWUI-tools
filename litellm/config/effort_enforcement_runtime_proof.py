@@ -104,7 +104,7 @@ HEARTBEAT_LANES = ("hermes-heartbeat-plan", "hermes-heartbeat-execute", "hermes-
 EXPECTED_PRIMARY = {
     "hermes-plan": ("glm-5.3", "high"),
     "hermes-execute": ("deepseek-v4.1-flash", "high"),
-    "hermes-tasks": ("deepseek-v4.1-flash", "low"),
+    "hermes-tasks": ("hy4-flash", "high"),
 }
 EXPECTED_ZAI_HIGH = {
     "hermes-coding-plan": "glm-5.3",

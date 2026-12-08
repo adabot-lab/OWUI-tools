@@ -75,7 +75,7 @@ NON_MANAGED_FALLBACK_TARGETS = frozenset({"deepseek-v4-flash"})
 EXPECTED_EFFORT = {
     "hermes-plan": ("openai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-execute": ("openai/", ("extra_body", "reasoning_effort"), "high"),
-    "hermes-tasks": ("openai/", ("extra_body", "reasoning_effort"), "low"),
+    "hermes-tasks": ("openai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-coding-plan": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-coding-execute": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-heartbeat-plan": ("zai/", ("extra_body", "reasoning_effort"), "high"),
