@@ -92,22 +92,25 @@ model_list:
   # .209 until oracle litellm/.env gains the key (env-absent = call-time fail).
   - model_name: hermes-tasks
     litellm_params:
-      # 2026-12-01 (user-directed): opencode Go deepseek-v4.1-flash at effort
-      # LOW — was opencode Go glm-5.3-flash at high. This is every profile's
-      # delegation.model, so subagent children run here at low. Multimodal
-      # upstream, but the lane carries task-grade work only.
-      # Rollback: openai/glm-5.3-flash @ opencode Go, effort high.
-      model: openai/deepseek-v4.1-flash
+      # 2026-12-08 (user-directed): opencode Go hy4-flash at effort HIGH — was
+      # deepseek-v4.1-flash at low (2026-12-01). Peak-free backing: the
+      # deepseek lane peaks 2x Mon-Fri 02-05 & 07-11 CET, hy4 has no peak
+      # multiplier. hy4 effort enum is none|high — `low` does NOT exist and
+      # would silently fall back, so high is mandatory. This is every profile's
+      # delegation.model, so subagent children run here at high.
+      # Rollback: openai/deepseek-v4.1-flash @ opencode Go, effort low.
+      model: openai/hy4-flash
       api_base: https://opencode.ai/inference/go/openai/v1
       api_key: os.environ/OPENCODE_API_KEY
       drop_params: true
       extra_headers:
         x-opencode-session: f0f2f7c1-6a3c-4d3e-9b7e-4e2a1b8c6d51
       extra_body:
-        reasoning_effort: low
-      # Go rates (opencode.ai/inference/go/v1/models, checked 2026-11-30)
-      input_cost_per_token: 0.00000015          # $0.15 / 1M off-peak (peak $0.30)
-      output_cost_per_token: 0.0000006          # $0.60 / 1M off-peak (peak $1.20)
+        reasoning_effort: high
+      # Go rates (opencode.ai/inference/go/v1/models, checked 2026-12-01);
+      # no peak multiplier on this backing.
+      input_cost_per_token: 0.00000007          # $0.07 / 1M
+      output_cost_per_token: 0.000000281        # $0.281 / 1M
       cache_read_input_token_cost: 0.000000003  # $0.003 / 1M cached
 
   - model_name: hermes-plan
