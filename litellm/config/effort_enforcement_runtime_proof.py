@@ -549,9 +549,9 @@ async def runtime_main():
     # concrete direct-DeepSeek alias (no effort carrier -> upstream default).
     # A DIRECT heartbeat request must NOT fall back (checked in G below).
     for alias, hop1, primary_model, primary_effort in (
-        ("hermes-plan", "hermes-heartbeat-plan", EXPECTED_PRIMARY["hermes-plan"][0], "high"),
-        ("hermes-execute", "hermes-heartbeat-execute", EXPECTED_PRIMARY["hermes-execute"][0], "high"),
-        ("hermes-tasks", "hermes-heartbeat-tasks", EXPECTED_PRIMARY["hermes-tasks"][0], "low"),
+        ("hermes-plan", "hermes-heartbeat-plan", EXPECTED_PRIMARY["hermes-plan"][0], EXPECTED_PRIMARY["hermes-plan"][1]),
+        ("hermes-execute", "hermes-heartbeat-execute", EXPECTED_PRIMARY["hermes-execute"][0], EXPECTED_PRIMARY["hermes-execute"][1]),
+        ("hermes-tasks", "hermes-heartbeat-tasks", EXPECTED_PRIMARY["hermes-tasks"][0], EXPECTED_PRIMARY["hermes-tasks"][1]),
         ("hermes-vision", "hermes-heartbeat-tasks", EXPECTED_VISION[0], EXPECTED_VISION[1]),
     ):
         primary_host = _dummy_base(alias).split("/")[2]
