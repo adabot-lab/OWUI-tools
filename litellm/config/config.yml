@@ -88,8 +88,9 @@ model_list:
   # strip_mistral_reasoning to the opencode-backed groups (same class of fix).
   # Entry names NOT registry-known ids → unknown client params dropped via
   # drop_params (zai thinking-kwarg discipline, litellm #31084/#31085).
-  # NOTE: OPENCODE_API_KEY lives in .209 litellm/.env only — entries valid on
-  # .209 until oracle litellm/.env gains the key (env-absent = call-time fail).
+  # OPENCODE_API_KEY is in BOTH hosts' litellm/.env (.209 always, oracle since
+  # 2026-12-01) — the opencode-backed lanes resolve natively on both. The hosts
+  # still diverge by CONFIG COMMIT until Oracle gets its deferred ff-pull.
   - model_name: hermes-tasks
     litellm_params:
       # 2026-12-08 (user-directed): opencode Go hy4-flash at effort HIGH — was
@@ -383,8 +384,8 @@ model_list:
   # subscription + x-opencode-session header per request; models listing at
   # opencode.ai/inference/go/v1/models). Prices: Go rates from that listing,
   # checked 2026-11-30. Free models (price 0) ride the same Go key.
-  # OPENCODE_API_KEY lives in .209 litellm/.env only (valid on .209 only
-  # until oracle litellm/.env gains the key).
+  # OPENCODE_API_KEY is present in both hosts' litellm/.env (.209 and oracle,
+  # the latter since 2026-12-01) — these aliases serve on both.
   # Group names dash-prefixed → NOT registry-known → unknown client params
   # dropped via drop_params.
 
