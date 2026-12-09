@@ -112,6 +112,13 @@ model_list:
       input_cost_per_token: 0.00000007          # $0.07 / 1M
       output_cost_per_token: 0.000000281        # $0.281 / 1M
       cache_read_input_token_cost: 0.000000003  # $0.003 / 1M cached
+    # Limits published by Go (opencode.ai/inference/go/v1/models, checked
+    # 2026-12-09): limit.context 1048576, limit.output 65536. Go's limit.input
+    # request cap is 983040 — the declared window is the CONTEXT window, which
+    # is what clients (Hermes) auto-detect for compaction. Metadata only.
+    model_info:
+      max_input_tokens: 1048576
+      max_output_tokens: 65536
 
   - model_name: hermes-plan
     litellm_params:
@@ -131,6 +138,11 @@ model_list:
       input_cost_per_token: 0.0000014          # $1.40 / 1M
       output_cost_per_token: 0.0000044         # $4.40 / 1M
       cache_read_input_token_cost: 0.00000026  # $0.26 / 1M cached
+    # Limits published by Go (opencode.ai/inference/go/v1/models, checked
+    # 2026-12-09): glm-5.3 context 1000000, output 131072. Metadata only.
+    model_info:
+      max_input_tokens: 1000000
+      max_output_tokens: 131072
 
   - model_name: hermes-execute
     litellm_params:
@@ -153,6 +165,12 @@ model_list:
       input_cost_per_token: 0.00000015          # $0.15 / 1M off-peak (peak $0.30)
       output_cost_per_token: 0.0000006          # $0.60 / 1M off-peak (peak $1.20)
       cache_read_input_token_cost: 0.000000003  # $0.003 / 1M cached
+    # Limits published by Go (opencode.ai/inference/go/v1/models, checked
+    # 2026-12-09): deepseek-v4.1-flash context 1000000, output 384000.
+    # Metadata only — this is the window Hermes auto-detects.
+    model_info:
+      max_input_tokens: 1000000
+      max_output_tokens: 384000
 
   # Legacy coding pair (opencode repinned to hermes-plan/hermes-tasks
   # 2026-10-31); kept as manual/rollback names on the main-key allowlist.
@@ -209,6 +227,12 @@ model_list:
       input_cost_per_token: 0.00000015           # $0.15 / 1M off-peak (peak $0.30)
       output_cost_per_token: 0.0000006           # $0.60 / 1M off-peak (peak $1.20)
       cache_read_input_token_cost: 0.000000003   # $0.003 / 1M cached
+    # Limits published by Go (opencode.ai/inference/go/v1/models, checked
+    # 2026-12-09): deepseek-v4.1-flash context 1000000, output 384000 (same
+    # backing as hermes-execute). Metadata only.
+    model_info:
+      max_input_tokens: 1000000
+      max_output_tokens: 384000
 
   # hermes-fallback RETIRED 2026-12-01 (user-directed): no consumer referenced
   # it — Hermes-side model failover lives entirely in the proxy chains and the
@@ -395,6 +419,12 @@ model_list:
       input_cost_per_token: 0.00000007          # $0.07 / 1M
       output_cost_per_token: 0.000000281        # $0.281 / 1M
       cache_read_input_token_cost: 0.000000003  # $0.003 / 1M cached
+    # Limits published by Go (opencode.ai/inference/go/v1/models, checked
+    # 2026-12-09): hy4-flash context 1048576, output 65536 (limit.input request
+    # cap 983040 — declared window is the context window). Metadata only.
+    model_info:
+      max_input_tokens: 1048576
+      max_output_tokens: 65536
 
   # --- Voxtral audio: TTS + batch STT (added 2026-11-12, config-only; the
   # litellm pin stays v1.103.2 — TTS needs >= v1.102.0, batch STT older) ---
