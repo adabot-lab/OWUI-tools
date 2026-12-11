@@ -35,6 +35,7 @@ except ImportError:
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
+import fallback_cascade
 import reddit_backend
 from reddit_backend import (SEARCH_SORTS, TIME_RANGES, parse_reddit_url,
                             search_feeds)
@@ -474,6 +475,32 @@ async def _fetch_with_browser(url: str) -> tuple[Optional[str], Optional[str]]:
         return None, None
 
 
+def _html_title_and_text(html: str, url: str) -> tuple[str, str]:
+    """Extract the page title and cleaned text — one definition for every caller."""
+    if BeautifulSoup is None:  # callers guard already; keep the type narrow here
+        return "", _clean_html(html, url)
+    soup = BeautifulSoup(html, "html.parser")
+    title = ""
+    if soup.title:
+        title = soup.title.get_text(strip=True)
+    elif soup.find("h1"):
+        title = soup.find("h1").get_text(strip=True)
+    return title, _clean_html(html, url)
+
+
+async def _fallback_degrade(url: str, title: str,
+                            cleaned: Optional[str]) -> Optional[dict]:
+    """Run the block-class fallback cascade when the ladder result is still a block.
+
+    Returns {html, via[, wayback_snapshot_date]} or None. All gating lives in
+    `fallback_cascade` (cascade enabled, block class, env keys), so an ordinary
+    page costs one cheap `detect_block` call and never reaches a hosted tier.
+    """
+    if not fallback_cascade.detect_block(title, cleaned):
+        return None
+    return await fallback_cascade.run_cascade(url, clean=_clean_html)
+
+
 async def _fetch_page(url: str, max_length: int = PAGE_MAX_CONTENT_LENGTH, include_links: bool = False) -> dict:
     """Fetch a URL and return its cleaned text content."""
     if _is_pdf_url(url):
@@ -498,6 +525,7 @@ async def _fetch_page(url: str, max_length: int = PAGE_MAX_CONTENT_LENGTH, inclu
     fatal_error = False
     blocked = False
     via = None
+    served = None
 
     async with httpx.AsyncClient(follow_redirects=True) as client:
         for headers_idx, timeout_extra in _FETCH_ATTEMPTS:
@@ -539,13 +567,20 @@ async def _fetch_page(url: str, max_length: int = PAGE_MAX_CONTENT_LENGTH, inclu
                     html = html2
                     via = via2
         if html is None:
-            return {
-                "url": url,
-                "title": "",
-                "content": f"Failed to fetch page: {last_error or 'all attempts failed'}.",
-                "content_length": 0,
-                "truncated": False,
-            }
+            # Block-class fallback cascade (plan 261211): the free ladder never
+            # reached the page at all — a hosted tier or the archived snapshot
+            # may still serve it.
+            served = await _fallback_degrade(url, "", None)
+            if served is None:
+                return {
+                    "url": url,
+                    "title": "",
+                    "content": f"Failed to fetch page: {last_error or 'all attempts failed'}.",
+                    "content_length": 0,
+                    "truncated": False,
+                }
+            html = served["html"]
+            via = served["via"]
 
     if BeautifulSoup is None:
         return {
@@ -556,16 +591,7 @@ async def _fetch_page(url: str, max_length: int = PAGE_MAX_CONTENT_LENGTH, inclu
             "truncated": False,
         }
 
-    # Extract title
-    soup = BeautifulSoup(html, "html.parser")
-    title = ""
-    if soup.title:
-        title = soup.title.get_text(strip=True)
-    elif soup.find("h1"):
-        title = soup.find("h1").get_text(strip=True)
-
-    # Extract content
-    cleaned = _clean_html(html, url)
+    title, cleaned = _html_title_and_text(html, url)
 
     # Empty extraction on script-heavy HTML smells like a JS challenge —
     # escalate to tier 2 unless this result already came from the browser.
@@ -578,13 +604,17 @@ async def _fetch_page(url: str, max_length: int = PAGE_MAX_CONTENT_LENGTH, inclu
         if html2 is not None:
             html = html2
             via = via2
-            soup = BeautifulSoup(html, "html.parser")
-            title = ""
-            if soup.title:
-                title = soup.title.get_text(strip=True)
-            elif soup.find("h1"):
-                title = soup.find("h1").get_text(strip=True)
-            cleaned = _clean_html(html, url)
+            title, cleaned = _html_title_and_text(html, url)
+
+    # Block-class fallback cascade (plan 261211 D1/D2): post-ladder only, and
+    # only when the ladder's FINAL result is still a challenge stub or an empty
+    # extraction (never on a cheap intermediate 403).
+    if served is None:
+        served = await _fallback_degrade(url, title, cleaned)
+        if served is not None:
+            html = served["html"]
+            via = served["via"]
+            title, cleaned = _html_title_and_text(html, url)
 
     truncated = len(cleaned) > max_length
     if truncated:
@@ -600,6 +630,9 @@ async def _fetch_page(url: str, max_length: int = PAGE_MAX_CONTENT_LENGTH, inclu
 
     if via is not None:
         result["via"] = via
+
+    if served is not None and served.get("wayback_snapshot_date"):
+        result["wayback_snapshot_date"] = served["wayback_snapshot_date"]
 
     if include_links:
         result["links"] = _extract_links(html, url)
@@ -805,6 +838,8 @@ async def health_check() -> str:
             "USE_BROWSER_TIER": USE_BROWSER_TIER,
             "BROWSER_CDP_URL": BROWSER_CDP_URL,
             "ESCALATION_TIMEOUT": ESCALATION_TIMEOUT,
+            # Key PRESENCE only (never values) for the block-class cascade.
+            "FALLBACK_CASCADE": fallback_cascade.config_summary(),
         },
     }
     return json.dumps(status, indent=2)
