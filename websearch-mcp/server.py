@@ -222,6 +222,22 @@ def _clean_html(html: str, url: str) -> str:
     return text.strip()
 
 
+def _clean_reddit_text(html: str, url: str) -> str:
+    """Single-pass text extraction for the reddit route.
+
+    The default `_clean_html` chain lets trafilatura run its fallback pass,
+    which merges two extraction orders on shreddit markup and emits every
+    comment twice (measured 2026-12-14, plan 261214b). `fast=True` disables
+    the fallback passes, so the merge cannot happen. Falls back to the
+    standard chain when single-pass extraction yields nothing usable.
+    """
+    if trafilatura is not None:
+        text = trafilatura.extract(html, fast=True)
+        if text and len(text.strip()) >= 50:
+            return text.strip()
+    return _clean_html(html, url)
+
+
 def _extract_links(html: str, base_url: str, max_links: int = 200) -> list[dict]:
     """Extract navigational anchor links from raw HTML.
 
@@ -539,7 +555,17 @@ async def _fetch_page(url: str, max_length: int = PAGE_MAX_CONTENT_LENGTH, inclu
                               "tier failed, is unkeyed, or the cascade is off"),
                     "backend_unavailable": True,
                 }
-            title, cleaned = _html_title_and_text(served["html"], url)
+            # Title: smart-scrape's onlyMainContent strips <head>, so the
+            # served HTML carries no <title>; the response's metadata.title
+            # is the reliable source (present on every success response).
+            meta = served.get("metadata") or {}
+            title = str(meta.get("title") or "").strip()
+            # Text: single-pass extraction — the default chain's fallback
+            # pass merges two extraction orders on shreddit markup and
+            # duplicates every comment (plan 261214b).
+            cleaned = _clean_reddit_text(served["html"], url)
+            if not title:
+                title, _ = _html_title_and_text(served["html"], url)
             truncated = len(cleaned) > max_length
             if truncated:
                 cleaned = cleaned[:max_length] + "... [content truncated]"

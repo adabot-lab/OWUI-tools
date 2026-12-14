@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from pathlib import Path
 
 import pytest
 
@@ -442,6 +443,50 @@ def test_fetch_page_intercepts_reddit_thread(monkeypatch):
     assert short["truncated"] is True
     assert short["content"].endswith("... [content truncated]")
     assert short["content_length"] == len(short["content"])
+
+
+_FIXTURES = Path(__file__).parent / "fixtures"
+_T1_CAPTURE = (_FIXTURES / "reddit_t1_capture.html").read_text(encoding="utf-8")
+_T2_THREAD = (_FIXTURES / "reddit_t2_thread.html").read_text(encoding="utf-8")
+
+
+def test_fetch_page_reddit_title_from_metadata(monkeypatch):
+    """metadata.title is the served title (plan 261214b D1): smart-scrape's
+    onlyMainContent strips <head>, so the HTML itself carries no <title>."""
+    async def fake_route(url, clean):
+        return {"html": _T1_CAPTURE, "via": "browserless",
+                "metadata": {"title": "Fight with Cloudflare : r/webscraping"}}
+    monkeypatch.setattr(fallback_cascade, "run_reddit_route", fake_route)
+
+    out = asyncio.run(server._fetch_page(_REDDIT_THREAD_URL, 5000))
+    assert out["title"] == "Fight with Cloudflare : r/webscraping"
+    assert out["via"] == "browserless"
+    assert out["content_length"] > 500
+    assert out["truncated"] is False
+
+
+def test_fetch_page_reddit_dedupes_comments(monkeypatch):
+    """Single-pass extraction (plan 261214b D2): the t2 thread's comment set
+    appears exactly once — the default chain's fallback pass emitted it twice."""
+    async def fake_route(url, clean):
+        return {"html": _T2_THREAD, "via": "browserless",
+                "metadata": {"title": "Best web search and browsing tools "
+                                      "for Hermes? : r/hermesagent"}}
+    monkeypatch.setattr(fallback_cascade, "run_reddit_route", fake_route)
+
+    out = asyncio.run(server._fetch_page(_REDDIT_THREAD_URL, 5000))
+    assert out["content"].count("tavily+exa+brave for search") == 1
+    assert out["content_length"] > 3000
+
+
+def test_clean_reddit_text_falls_back_when_fast_is_thin(monkeypatch):
+    """Below the 50-char usable floor the standard chain takes over."""
+    def thin_extract(html, *args, **kwargs):
+        assert kwargs.get("fast") is True  # single pass only (plan 261214b D2)
+        return "tiny"
+    monkeypatch.setattr(server.trafilatura, "extract", thin_extract)
+    monkeypatch.setattr(server, "_clean_html", lambda html, url: "fallback")
+    assert server._clean_reddit_text("h", "u") == "fallback"
 
 
 def test_fetch_page_reddit_route_unavailable(monkeypatch):

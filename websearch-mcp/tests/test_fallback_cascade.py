@@ -585,7 +585,23 @@ def test_reddit_route_served_by_browserless(monkeypatch):
     served = asyncio.run(fc.run_reddit_route(REDDIT_THREAD_URL, _CLEAN))
     assert served["via"] == "browserless"
     assert served["html"] == GOOD_HTML
+    assert served["metadata"] is None  # additive key present, mock omits it
     assert recorder.hosts() == [BROWSERLESS_HOST]  # no ZenRows, no Wayback
+
+
+def test_reddit_route_returns_metadata(monkeypatch):
+    """metadata rides the served dict untouched — the reddit route's title source."""
+    _gate_cascade(monkeypatch, enabled=True, zenrows=FAKE_ZENROWS_KEY,
+                  browserless=FAKE_BROWSERLESS_KEY)
+    payload = {"ok": True, "statusCode": 200, "strategy": "browser-captcha",
+               "content": GOOD_HTML,
+               "metadata": {"title": "T", "description": "d"}}
+    recorder = Recorder({BROWSERLESS_HOST: _ok_json(payload)})
+    _patch_httpx(monkeypatch, recorder)
+
+    served = asyncio.run(fc.run_reddit_route(REDDIT_THREAD_URL, _CLEAN))
+    assert served["via"] == "browserless"
+    assert served["metadata"] == {"title": "T", "description": "d"}
 
 
 @pytest.mark.parametrize("case", ["ok_false", "non_200", "transport_error",

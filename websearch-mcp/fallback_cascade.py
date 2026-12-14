@@ -254,7 +254,11 @@ async def _browserless_fetch(url: str, key: str,
     if not _grade(html, url, clean):
         print(f"fallback: browserless returned a blocked/empty page for {url}", flush=True)
         return None
-    return {"html": html, "via": "browserless"}
+    # metadata (title, description, …) rides on every successful
+    # smart-scrape response regardless of `formats`; onlyMainContent strips
+    # <head> from `content`, so it is the only title source for the reddit
+    # route (plan 261214b D1). Additive key: cascade consumers ignore it.
+    return {"html": html, "via": "browserless", "metadata": payload.get("metadata")}
 
 
 # ── Tier 3: Wayback (last, free) ─────────────────────────────────────────────

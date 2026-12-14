@@ -41,6 +41,13 @@ Compose include-trees. Python-first. Deploy target: .209.
   stays on the retired RSS backend and degrades honestly with
   `backend_unavailable`; do not "fix" a reddit 404 by re-adding escalation or
   changing the feed URL shape — there is no working free upstream.
+  Served-content contract (2026-12-14): the smart-scrape response's
+  `metadata.title` is the title source — `onlyMainContent` strips `<head>`,
+  so the served HTML carries no `<title>`. Comment text is extracted
+  single-pass (`_clean_reddit_text`, trafilatura `fast=True`); the default
+  chain's fallback pass duplicates shreddit comments. Comment coverage is
+  partial upstream (lazy-loaded renders) — accepted; do not add
+  waitFor/scroll actions without revisiting the 30 s MCP client cap.
 
 ## Repo topology & RAG (fleet reference; topology 2026-11-03, ingestion guards 2026-11-13)
 
