@@ -109,6 +109,7 @@ def config_summary() -> dict:
         "zenrows": zenrows_key() is not None,
         "browserless": browserless_key() is not None,
         "wayback": wayback_enabled(),
+        "reddit_route": cascade_enabled() and browserless_key() is not None,
     }
 
 
@@ -354,3 +355,25 @@ async def run_cascade(url: str, clean: Callable[[str, str], str]) -> Optional[di
             return served
 
     return None
+
+
+# ── Reddit route (interceptor-level, plan 261214) ───────────────────────────
+
+async def run_reddit_route(url: str,
+                           clean: Callable[[str, str], str]) -> Optional[dict]:
+    """Hosted route for Reddit URLs intercepted by `server._fetch_page`.
+
+    Reddit is walled for every free tier (feeds retired upstream; the direct
+    site is bot-management class) but cleared by Browserless `/smart-scrape`
+    (Batch 0 rerun 2026-12-11: 3/3 threads + the listing, 2–3 units each).
+    ZenRows is skipped on purpose — 1/3 threads via the raw API at 25 credits
+    and 24–85 s is strictly worse; Wayback holds no Reddit thread snapshots.
+    Same gating as the cascade: inert unless `USE_FALLBACK_CASCADE=yes`, and
+    active only while `BROWSERLESS_API_KEY` is present. Never raises.
+    """
+    if not cascade_enabled():
+        return None
+    token = browserless_key()
+    if not token:
+        return None
+    return await _browserless_fetch(url, token, clean)

@@ -40,7 +40,6 @@ import fallback_cascade
 import reddit_backend
 from reddit_backend import (SEARCH_SORTS, TIME_RANGES, parse_reddit_url,
                             search_feeds)
-from reddit_backend import fetch_reddit as reddit_fetch
 from reddit_backend import gate_status as reddit_gate_status
 
 # ── Logging hygiene ──────────────────────────────────────────────────────────
@@ -526,8 +525,35 @@ async def _fetch_page(url: str, max_length: int = PAGE_MAX_CONTENT_LENGTH, inclu
     if USE_REDDIT_BACKEND:
         parsed = parse_reddit_url(url)
         if parsed is not None:
-            return await reddit_fetch(parsed, url, max_length,
-                                      REDDIT_MIN_INTERVAL, REDDIT_CACHE_TTL)
+            # No free route exists for Reddit (feeds retired 2026-11; the
+            # direct site is bot-management-walled): serve straight from the
+            # hosted Browserless tier — never through the stealth/CDP ladder.
+            served = await fallback_cascade.run_reddit_route(url, _clean_html)
+            if served is None:
+                return {
+                    "url": url,
+                    "title": "",
+                    "content_length": 0,
+                    "truncated": False,
+                    "error": ("reddit hosted route unavailable: the Browserless "
+                              "tier failed, is unkeyed, or the cascade is off"),
+                    "backend_unavailable": True,
+                }
+            title, cleaned = _html_title_and_text(served["html"], url)
+            truncated = len(cleaned) > max_length
+            if truncated:
+                cleaned = cleaned[:max_length] + "... [content truncated]"
+            result = {
+                "url": url,
+                "title": title,
+                "content": cleaned,
+                "content_length": len(cleaned),
+                "truncated": truncated,
+                "via": served["via"],
+            }
+            if include_links:
+                result["links"] = _extract_links(served["html"], url)
+            return result
 
     html = None
     last_error = None

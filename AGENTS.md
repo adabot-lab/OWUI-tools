@@ -32,13 +32,15 @@ Compose include-trees. Python-first. Deploy target: .209.
 - Subdir services join the shared `ollama-tools` network.
 - Production on .209 uses `/home/shadow01/docker-compose.yml` (open-webui
   stack), which includes the same subdir compose files.
-- websearch-mcp serves reddit.com URLs through `reddit_backend.py`
-  (anonymous .rss Atom feeds, rate-gated + cached); never route reddit
-  through the browser/stealth escalation tiers — they cannot read comments.
-  **Upstream retired 2026-11:** Reddit ended RSS support (feeds → 404 since
-  2026-11-17, no replacement). The backend now degrades honestly with
+- websearch-mcp intercepts reddit.com URLs in `_fetch_page` and serves them
+  from the hosted Browserless `/smart-scrape` tier
+  (`fallback_cascade.run_reddit_route`), gated by `USE_FALLBACK_CASCADE=yes`
+  + `BROWSERLESS_API_KEY`. ZenRows is skipped for Reddit (1/3 threads, 25
+  credits); Wayback holds no thread snapshots. Never route reddit through the
+  browser/stealth escalation tiers — they cannot read comments. `search_reddit`
+  stays on the retired RSS backend and degrades honestly with
   `backend_unavailable`; do not "fix" a reddit 404 by re-adding escalation or
-  changing the feed URL shape — there is no working upstream.
+  changing the feed URL shape — there is no working free upstream.
 
 ## Repo topology & RAG (fleet reference; topology 2026-11-03, ingestion guards 2026-11-13)
 

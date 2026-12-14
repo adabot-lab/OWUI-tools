@@ -201,8 +201,26 @@ def test_config_summary_presence_only(monkeypatch):
                   browserless=None, wayback=True)
     summary = fc.config_summary()
     assert summary == {"enabled": True, "zenrows": True,
-                       "browserless": False, "wayback": True}
+                       "browserless": False, "wayback": True,
+                       "reddit_route": False}
     assert FAKE_ZENROWS_KEY not in repr(summary)
+
+
+def test_config_summary_reddit_route_gate(monkeypatch):
+    """reddit_route is exactly: cascade enabled AND Browserless keyed (D6)."""
+    _gate_cascade(monkeypatch, enabled=True, zenrows=None,
+                  browserless=FAKE_BROWSERLESS_KEY, wayback=True)
+    assert fc.config_summary()["reddit_route"] is True
+
+    _gate_cascade(monkeypatch, enabled=False, zenrows=None,
+                  browserless=FAKE_BROWSERLESS_KEY)
+    assert fc.config_summary()["reddit_route"] is False
+
+    _gate_cascade(monkeypatch, enabled=True, zenrows=FAKE_ZENROWS_KEY,
+                  browserless=None, wayback=True)
+    summary = fc.config_summary()
+    assert summary["reddit_route"] is False
+    assert FAKE_BROWSERLESS_KEY not in repr(summary)
 
 
 # ── gating: cascade off / non-block-class / keys absent ─────────────────────
@@ -522,5 +540,84 @@ def test_health_check_reports_cascade_presence_only(monkeypatch):
     payload = json.loads(asyncio.run(server.health_check()))
     assert payload["config"]["FALLBACK_CASCADE"] == {
         "enabled": True, "zenrows": True, "browserless": False, "wayback": True,
+        "reddit_route": False,
     }
     assert FAKE_ZENROWS_KEY not in json.dumps(payload)
+
+
+# ── Reddit route (interceptor-level entry point, plan 261214) ────────────────
+
+REDDIT_THREAD_URL = (
+    "https://www.reddit.com/r/webscraping/comments/1cqyr0q/fight_with_cloudflare"
+)
+
+
+def _browserless_boom(request):
+    raise httpx.ConnectError(f"failed for {request.url}", request=request)
+
+
+def test_reddit_route_off_with_cascade(monkeypatch):
+    _gate_cascade(monkeypatch, enabled=False, browserless=FAKE_BROWSERLESS_KEY)
+    recorder = Recorder({})
+    _patch_httpx(monkeypatch, recorder)
+
+    assert asyncio.run(fc.run_reddit_route(REDDIT_THREAD_URL, _CLEAN)) is None
+    assert recorder.urls == []  # not one request leaves the process
+
+
+def test_reddit_route_without_browserless_key(monkeypatch):
+    """ZenRows being keyed must not matter — the route is Browserless-only."""
+    _gate_cascade(monkeypatch, enabled=True, zenrows=FAKE_ZENROWS_KEY,
+                  browserless=None)
+    recorder = Recorder({})
+    _patch_httpx(monkeypatch, recorder)
+
+    assert asyncio.run(fc.run_reddit_route(REDDIT_THREAD_URL, _CLEAN)) is None
+    assert recorder.urls == []
+
+
+def test_reddit_route_served_by_browserless(monkeypatch):
+    _gate_cascade(monkeypatch, enabled=True, zenrows=FAKE_ZENROWS_KEY,
+                  browserless=FAKE_BROWSERLESS_KEY)
+    recorder = Recorder({BROWSERLESS_HOST: BROWSERLESS_OK})
+    _patch_httpx(monkeypatch, recorder)
+
+    served = asyncio.run(fc.run_reddit_route(REDDIT_THREAD_URL, _CLEAN))
+    assert served["via"] == "browserless"
+    assert served["html"] == GOOD_HTML
+    assert recorder.hosts() == [BROWSERLESS_HOST]  # no ZenRows, no Wayback
+
+
+@pytest.mark.parametrize("case", ["ok_false", "non_200", "transport_error",
+                                  "blocked_content"])
+def test_reddit_route_failures_return_none(monkeypatch, case):
+    _gate_cascade(monkeypatch, enabled=True, zenrows=None,
+                  browserless=FAKE_BROWSERLESS_KEY)
+    routes = {
+        "ok_false": {BROWSERLESS_HOST: BROWSERLESS_BLOCKED},
+        "non_200": {BROWSERLESS_HOST: httpx.Response(500, text="boom")},
+        "transport_error": {BROWSERLESS_HOST: _browserless_boom},
+        "blocked_content": {BROWSERLESS_HOST: _ok_json({
+            "ok": True, "statusCode": 200, "strategy": "browser-captcha",
+            "content": CHALLENGE_HTML})},
+    }
+    recorder = Recorder(routes[case])
+    _patch_httpx(monkeypatch, recorder)
+
+    assert asyncio.run(fc.run_reddit_route(REDDIT_THREAD_URL, _CLEAN)) is None
+
+
+def test_reddit_route_never_touches_zenrows(monkeypatch):
+    """Mechanical pin on D1: ZenRows must never fire for a reddit URL."""
+    _gate_cascade(monkeypatch, enabled=True, zenrows=FAKE_ZENROWS_KEY,
+                  browserless=FAKE_BROWSERLESS_KEY)
+
+    async def forbidden(*a, **k):
+        raise AssertionError("ZenRows must never fire for a reddit URL (D1)")
+
+    monkeypatch.setattr(fc, "_zenrows_fetch", forbidden)
+    recorder = Recorder({BROWSERLESS_HOST: BROWSERLESS_OK})
+    _patch_httpx(monkeypatch, recorder)
+    served = asyncio.run(fc.run_reddit_route(REDDIT_THREAD_URL, _CLEAN))
+    assert served is not None
+    assert served["via"] == "browserless"
