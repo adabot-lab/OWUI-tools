@@ -9,6 +9,7 @@ the deprecated HTTP+SSE or stdio transports.
 """
 
 import asyncio
+import logging
 import os
 import urllib.parse
 from typing import Optional
@@ -41,6 +42,14 @@ from reddit_backend import (SEARCH_SORTS, TIME_RANGES, parse_reddit_url,
                             search_feeds)
 from reddit_backend import fetch_reddit as reddit_fetch
 from reddit_backend import gate_status as reddit_gate_status
+
+# ── Logging hygiene ──────────────────────────────────────────────────────────
+# httpx/httpcore's INFO loggers print the full request URL — including hosted
+# fallback-tier credentials (?apikey=… for ZenRows, ?token=… for Browserless).
+# Under uvicorn's INFO logging config those lines land in container logs, so
+# pin both loggers to WARNING.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 # ── Configuration ────────────────────────────────────────────────────────────
 

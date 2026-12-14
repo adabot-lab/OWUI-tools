@@ -378,6 +378,36 @@ def test_key_value_never_reaches_a_log_line(monkeypatch, capsys):
     assert FAKE_ZENROWS_KEY not in captured.out + captured.err
 
 
+def test_httpx_loggers_suppress_request_urls(capsys):
+    """uvicorn's logging config exposes httpx INFO lines with full URLs/keys."""
+    import logging
+
+    assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
+    assert logging.getLogger("httpcore").getEffectiveLevel() >= logging.WARNING
+
+    records = []
+
+    class Capture(logging.Handler):
+        def emit(self, record):
+            records.append(record)
+
+    root = logging.getLogger()
+    handler = Capture()
+    old_level = root.level
+    root.setLevel(logging.INFO)
+    root.addHandler(handler)
+    try:
+        logging.getLogger("httpx").info(
+            "HTTP Request: GET https://api.zenrows.com/v1/?url=https://www.g2.com/"
+            "&apikey=%s&js_render=true", FAKE_ZENROWS_KEY)
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(old_level)
+
+    assert not records
+    assert FAKE_ZENROWS_KEY not in capsys.readouterr().err
+
+
 # ── server wiring: ordinary pages are untouched ─────────────────────────────
 
 def _ordinary_routes():
