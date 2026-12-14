@@ -48,6 +48,11 @@ Compose include-trees. Python-first. Deploy target: .209.
   chain's fallback pass duplicates shreddit comments. Comment coverage is
   partial upstream (lazy-loaded renders) — accepted; do not add
   waitFor/scroll actions without revisiting the 30 s MCP client cap.
+  Known benign log artifact (mcp 1.30.0 + anyio 4.16.0, verified
+  2026-12-15): a clean client `DELETE /mcp` teardown logs one
+  `Error in standalone SSE writer` (`anyio.ClosedResourceError`) ERROR
+  traceback — upstream python-sdk #3833 closed not-planned for 1.x; do not
+  chase it. Triage detail: vault `Infra/Services/websearch-mcp.md`.
 
 ## Repo topology & RAG (fleet reference; topology 2026-11-03, ingestion guards 2026-11-13)
 
