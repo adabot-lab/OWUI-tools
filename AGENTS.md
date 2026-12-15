@@ -48,6 +48,10 @@ Compose include-trees. Python-first. Deploy target: .209.
   chain's fallback pass duplicates shreddit comments. Comment coverage is
   partial upstream (lazy-loaded renders) — accepted; do not add
   waitFor/scroll actions without revisiting the 30 s MCP client cap.
+  Served-page chrome (2026-12-15, survey `261215`): some thread renders
+  pass a few hundred chars of comment sort toolbar and rotating ad copy
+  through onlyMainContent — transient render variance, not stable enough
+  to strip; accept it as cosmetic residue.
   Known benign log artifact (mcp 1.30.0 + anyio 4.16.0, verified
   2026-12-15): a clean client `DELETE /mcp` teardown logs one
   `Error in standalone SSE writer` (`anyio.ClosedResourceError`) ERROR
