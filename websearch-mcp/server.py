@@ -222,6 +222,31 @@ def _clean_html(html: str, url: str) -> str:
     return text.strip()
 
 
+_REDDIT_BANNER_LINES = frozenset({
+    # Fixed page-state banners that ride the served extraction (survey
+    # 261215, banner recheck 261215): whole-line exact matches only.
+    # Prose, per-comment placeholders ("Comment deleted by user") and
+    # rotating ad copy are never touched (accepted residue).
+    "Archived post. New comments cannot be posted and votes cannot be cast.",
+    "Moderator Announcement Read More »",
+})
+
+
+def _strip_reddit_banners(text: str) -> str:
+    """Drop stable banner lines from reddit served text.
+
+    The archived-post notice and the moderator-announcement header are
+    page-state chrome: byte-identical wherever they appear (survey 261215
+    § 5; the 2026-12-14 t2 capture carries the same mod banner). Only
+    whole lines exactly equal to a pinned string are dropped, so a
+    comment that merely quotes a banner survives.
+    """
+    return "\n".join(
+        line for line in text.split("\n")
+        if line.strip() not in _REDDIT_BANNER_LINES
+    )
+
+
 def _clean_reddit_text(html: str, url: str) -> str:
     """Single-pass text extraction for the reddit route.
 
@@ -230,12 +255,14 @@ def _clean_reddit_text(html: str, url: str) -> str:
     comment twice (measured 2026-12-14, plan 261214b). `fast=True` disables
     the fallback passes, so the merge cannot happen. Falls back to the
     standard chain when single-pass extraction yields nothing usable.
+    Stable banner lines are stripped on both return paths (survey 261215,
+    banner recheck 261215).
     """
     if trafilatura is not None:
         text = trafilatura.extract(html, fast=True)
         if text and len(text.strip()) >= 50:
-            return text.strip()
-    return _clean_html(html, url)
+            return _strip_reddit_banners(text.strip())
+    return _strip_reddit_banners(_clean_html(html, url))
 
 
 def _extract_links(html: str, base_url: str, max_links: int = 200) -> list[dict]:

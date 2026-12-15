@@ -52,6 +52,12 @@ Compose include-trees. Python-first. Deploy target: .209.
   pass a few hundred chars of comment sort toolbar and rotating ad copy
   through onlyMainContent — transient render variance, not stable enough
   to strip; accept it as cosmetic residue.
+  Stable banner lines (recheck `261215`): the archived-post notice and
+  the moderator-announcement header are page-state chrome, byte-stable
+  wherever they appear — stripped whole-line-exact in `_clean_reddit_text`
+  (both paths). Per-comment placeholders (`Comment deleted by user`) are
+  comment data, not chrome — kept as accepted residue like rotating ad
+  copy.
   Known benign log artifact (mcp 1.30.0 + anyio 4.16.0, verified
   2026-12-15): a clean client `DELETE /mcp` teardown logs one
   `Error in standalone SSE writer` (`anyio.ClosedResourceError`) ERROR

@@ -489,6 +489,61 @@ def test_clean_reddit_text_falls_back_when_fast_is_thin(monkeypatch):
     assert server._clean_reddit_text("h", "u") == "fallback"
 
 
+_ARCHIVED_BANNER = ("Archived post. New comments cannot be posted and "
+                    "votes cannot be cast.")
+
+
+def test_clean_reddit_text_strips_banner_lines(monkeypatch):
+    """Stable page banners are dropped on the fast path (survey 261215)."""
+    body = ("Moderator Announcement Read More »\n"
+            "Real comment text that is long enough to clear the fifty "
+            "character floor.")
+    monkeypatch.setattr(server.trafilatura, "extract",
+                        lambda html, *a, **k: body)
+    assert server._clean_reddit_text("h", "u") == (
+        "Real comment text that is long enough to clear the fifty "
+        "character floor.")
+
+
+def test_clean_reddit_text_strips_banners_on_fallback_path(monkeypatch):
+    """The `_clean_html` fallback path gets the same banner strip."""
+    def thin_extract(html, *a, **kwargs):
+        assert kwargs.get("fast") is True
+        return "tiny"
+    monkeypatch.setattr(server.trafilatura, "extract", thin_extract)
+    fallback = (_ARCHIVED_BANNER + "\n"
+                "Fallback-path content line long enough to matter here.")
+    monkeypatch.setattr(server, "_clean_html", lambda html, url: fallback)
+    assert server._clean_reddit_text("h", "u") == (
+        "Fallback-path content line long enough to matter here.")
+
+
+def test_clean_reddit_text_keeps_banner_resembling_prose(monkeypatch):
+    """Whole-line exact match only: prose that quotes or resembles a
+    banner survives; the per-comment placeholder stays untouched too."""
+    body = ("This archived post cannot receive new comments, sadly.\n"
+            "Comment deleted by user, allegedly.")
+    monkeypatch.setattr(server.trafilatura, "extract",
+                        lambda html, *a, **k: body)
+    assert server._clean_reddit_text("h", "u") == body
+
+
+def test_fetch_page_reddit_strips_mod_banner_end_to_end(monkeypatch):
+    """End-to-end on the real t2 capture: the mod-announcement banner is
+    gone, the content below it survives (survey 261215 § 5)."""
+    async def fake_route(url, clean):
+        return {"html": _T2_THREAD, "via": "browserless",
+                "metadata": {"title": "Best web search and browsing tools "
+                                      "for Hermes? : r/hermesagent"}}
+    monkeypatch.setattr(fallback_cascade, "run_reddit_route", fake_route)
+
+    out = asyncio.run(server._fetch_page(_REDDIT_THREAD_URL, 5000))
+    assert "Moderator Announcement" not in out["content"]
+    assert out["content"].count("tavily+exa+brave for search") == 1
+    assert out["title"] == ("Best web search and browsing tools "
+                            "for Hermes? : r/hermesagent")
+
+
 def test_fetch_page_reddit_route_unavailable(monkeypatch):
     """Route off/failed → the honest error dict, never a ladder fall-through."""
     async def dead_route(url, clean):
