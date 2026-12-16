@@ -45,6 +45,8 @@ services:
       - MAX_CHUNK_SIZE=${MAX_CHUNK_SIZE}
       - MIN_CHUNK_SIZE=${MIN_CHUNK_SIZE}
       - CHUNK_OVERLAP=${CHUNK_OVERLAP}
+      # embed guard cap in chars (skip-not-abort at embed time)
+      - EMBED_MAX_TEXT_CHARS=${EMBED_MAX_TEXT_CHARS:-10000}
       # Force reindex (set to "true" to reindex all documents)
       - FORCE_REINDEX=false
       # BM25 text search language

@@ -55,6 +55,24 @@ def check_source_readiness():
     logger.log("Source-readiness guard passed")
 
 
+def _fail_if_errors():
+    """Truthful exit: any ERROR-class log event fails the run.
+
+    Raises SystemExit(1) when logger.errors is non-empty; the summary names
+    the error count and carries the first error line, so a host wrapper can
+    grep it. Returns normally on a clean run. SystemExit is a BaseException —
+    the caller's `except Exception` cannot catch it, and the finally-summary
+    still prints.
+    """
+    if not logger.errors:
+        return
+    print(
+        f"[RAG/01 ingestion] Run logged {len(logger.errors)} ERROR event(s); "
+        f"exiting 1. First error: {logger.errors[0]}"
+    )
+    raise SystemExit(1)
+
+
 def main():
     """Main ingestion process"""
     validate_required_env()
@@ -75,6 +93,11 @@ def main():
 
         if not new_docs and not changed_doc_ids_by_collection:
             logger.log("No changes detected. All documents are up to date!")
+            # Truthful exit: scan-phase errors must count on the no-changes
+            # path too. SystemExit is a BaseException, so the
+            # `except Exception` below cannot swallow it and the finally
+            # summary still prints.
+            _fail_if_errors()
             return
 
         logger.log(f"Found {len(new_docs)} new/changed documents")
@@ -117,6 +140,11 @@ def main():
     finally:
         # Print error/warning summary
         logger.print_summary()
+    # Truthful exit (normal path only): errors used to be logged while the
+    # run still exited 0 (silent partial ingest). Control reaches this only
+    # when no exception propagated and the no-changes return did not fire
+    # (point (b) above already ran there).
+    _fail_if_errors()
 
 if __name__ == "__main__":
     main()

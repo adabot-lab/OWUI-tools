@@ -207,3 +207,143 @@ def test_actual_sentence_boundary_still_split():
     text = "Die Klage ist abgewiesen. Die Kosten tragen die Beteiligten."
     out = chunking.split_sentences_respecting_bounds(text)
     assert len(out) == 2
+
+
+# ---------------------------------------------------------------------------
+# Plan 261216: base64 data-URI stripping (preprocessing)
+# ---------------------------------------------------------------------------
+
+def test_strip_data_uris_placeholder_with_alt():
+    """Alt text (the image filename in the real corpus) becomes provenance."""
+    text = "Siehe ![diagram](data:image/png;base64,AAAA) Ende."
+    assert chunking.strip_data_uris(text) == "Siehe `[Bild: diagram]` Ende."
+
+
+def test_strip_data_uris_placeholder_without_alt():
+    """Empty (or whitespace-only) alt text -> bare `[Bild]` placeholder."""
+    assert chunking.strip_data_uris("x ![](data:image/png;base64,AAAA) y") == "x `[Bild]` y"
+    assert chunking.strip_data_uris("x ![   ](data:image/png;base64,AAAA) y") == "x `[Bild]` y"
+
+
+def test_strip_data_uris_markdown_table_row_survives():
+    """A data-URI image inside a table cell keeps the row/pipe structure."""
+    row = (
+        "| Bild | Titel |\n"
+        "|---|---|\n"
+        "| ![f1](data:image/png;base64,AAA) | Eins |"
+    )
+    out = chunking.strip_data_uris(row)
+    assert out.count("|") == row.count("|")
+    assert "| `[Bild: f1]` | Eins |" in out
+
+
+def test_strip_data_uris_leaves_non_data_uris_untouched():
+    """HTTPS and relative-path images are NOT matched."""
+    text = "![remote](https://example.com/bild.png) und ![rel](./bilder/bild.jpg)"
+    assert chunking.strip_data_uris(text) == text
+
+
+def test_strip_data_uris_noop_on_clean_text():
+    """Text without base64 data-URIs is returned byte-identical."""
+    text = "Ganz normaler Text mit ![alt](bild.png) und Klammern (wie hier)."
+    assert chunking.strip_data_uris(text) == text
+
+
+def test_strip_data_uris_replaces_all_occurrences():
+    """re.sub without count: every data-URI image in one text is replaced."""
+    text = (
+        "![a](data:image/png;base64,AAAA) mitte "
+        "![b](data:image/jpeg;base64,BBBB) und "
+        "![c](data:image/png;base64,CCCC)"
+    )
+    out = chunking.strip_data_uris(text)
+    assert "data:" not in out
+    assert "[Bild: a]" in out
+    assert "[Bild: b]" in out
+    assert "[Bild: c]" in out
+
+
+# ---------------------------------------------------------------------------
+# Plan 261216: unbreakable-unit char-split (no chunk exceeds the caps)
+# ---------------------------------------------------------------------------
+
+def _base64_unit(n_chars=109_139):
+    """Whitespace-free base64-alphabet token of ~109k chars (real corpus shape)."""
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    return (alphabet * (n_chars // len(alphabet) + 1))[:n_chars]
+
+
+def test_chunk_document_base64_line_under_caps_and_lossless():
+    """The 109k-char data-URI payload shape driven through chunk_document:
+    every chunk under both caps, re-join lossless."""
+    unit = _base64_unit()
+    doc = {
+        "doc_id": 3,
+        "text": unit,
+        "source": "test/base64.md",
+        "collection_name": "test",
+    }
+    chunks = chunking.chunk_document(doc)
+    assert len(chunks) > 1
+    for c in chunks:
+        assert chunking.estimate_token_count(c["text"]) <= chunking.MAX_CHUNK_SIZE
+        assert len(c["text"]) <= chunking.EMBED_MAX_TEXT_CHARS
+    assert "".join(c["text"] for c in chunks) == unit
+
+
+def test_char_split_fires_on_final_flush_single_word():
+    """Single-word text: the final-flush branch char-splits the unit."""
+    unit = "A" * 50_000
+    chunks = chunking._split_words_by_token_budget(unit.split(), max_tokens=600)
+    assert len(chunks) > 1
+    for c in chunks:
+        assert chunking.estimate_token_count(c) <= 600
+        assert len(c) <= chunking.EMBED_MAX_TEXT_CHARS
+    assert "".join(chunks) == unit
+
+
+def test_char_split_fires_on_flush_path_two_unbreakable_words():
+    """Two whitespace-free words: the mid-loop flush branch also char-splits."""
+    w1, w2 = "A" * 30_000, "B" * 30_000
+    chunks = chunking._split_words_by_token_budget([w1, w2], max_tokens=600)
+    assert len(chunks) > 1
+    for c in chunks:
+        assert chunking.estimate_token_count(c) <= 600
+        assert len(c) <= chunking.EMBED_MAX_TEXT_CHARS
+    assert "".join(chunks) == w1 + w2
+
+
+def test_normal_multi_word_text_still_chunks_normally():
+    """Regression: ordinary multi-word text chunks as before, no char-split."""
+    text = " ".join(f"Wort{i}" for i in range(500))
+    chunks = chunking._split_words_by_token_budget(text.split(), max_tokens=600)
+    assert len(chunks) >= 1
+    for c in chunks:
+        assert chunking.estimate_token_count(c) <= 600
+    assert " ".join(chunks).split() == text.split()
+
+
+def test_char_split_honors_tiny_char_cap_and_stays_lossless(monkeypatch):
+    """Tiny EMBED_MAX_TEXT_CHARS: pieces honor the cap, join stays lossless."""
+    unit = "A" * 200
+    monkeypatch.setattr(chunking, "EMBED_MAX_TEXT_CHARS", 8)
+    pieces = chunking._char_split_unbreakable(unit, 600)
+    assert pieces
+    for p in pieces:
+        assert len(p) <= 8
+        assert chunking.estimate_token_count(p) <= 600
+    assert "".join(pieces) == unit
+
+
+def test_char_split_drops_impossible_piece_with_error(monkeypatch):
+    """Backstop: a piece violating the char cap even at minimum size is
+    dropped with a structured ERROR naming source and doc_id."""
+    monkeypatch.setattr(chunking, "EMBED_MAX_TEXT_CHARS", 0)
+    pieces = chunking._char_split_unbreakable(
+        "A" * 20, 600, source="test/src.md", doc_id=42
+    )
+    assert pieces == []  # every 1-char piece violated the cap -> dropped
+    errors = "".join(chunking.logger.errors)
+    assert "source=test/src.md" in errors
+    assert "doc_id=42" in errors
+    assert "EMBED_MAX_TEXT_CHARS" in errors

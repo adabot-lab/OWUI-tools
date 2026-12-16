@@ -11,6 +11,7 @@ from langchain_ollama import OllamaEmbeddings
 from config import (
     MAX_CHUNK_SIZE,
     MIN_CHUNK_SIZE,
+    EMBED_MAX_TEXT_CHARS,
     CHUNKS_DIR,
     QDRANT_COLLECTION,
     PROVIDER,
@@ -45,6 +46,29 @@ def remove_yaml_front_matter(text: str) -> str:
     # Use re.DOTALL to match across multiple lines
     result = re.sub(pattern, '', text, count=1, flags=re.DOTALL)
     return result.strip()
+
+
+# Matches a markdown image whose source is a base64 data-URI. The base64
+# alphabet contains no ')', so [^)]* safely spans the whole payload (the real
+# corpus carries whitespace-free data-URI lines of 109k/163k/166k chars).
+_DATA_URI_IMAGE_RE = re.compile(r'!\[([^\]]*)\]\(\s*data:[^)]*;base64,[^)]*\)')
+
+
+def strip_data_uris(text: str) -> str:
+    """Replace markdown base64 data-URI images with a short placeholder.
+
+    A data-URI payload is a single whitespace-free token of 100k+ chars that
+    the chunker would otherwise have to treat as an unbreakable unit. The alt
+    text (the image filename in the real corpus) is kept as provenance:
+    ``![Abbildung3](data:image/png;base64,...)`` -> ``[Bild: Abbildung3]``;
+    empty alt text becomes ``[Bild]``. Text without base64 data-URIs is
+    returned byte-identical. All occurrences are replaced (re.sub, no count).
+    """
+    def _placeholder(match: "re.Match[str]") -> str:
+        alt = match.group(1).strip()
+        return f"`[Bild: {alt}]`" if alt else "`[Bild]`"
+
+    return _DATA_URI_IMAGE_RE.sub(_placeholder, text)
 
 
 def split_into_paragraphs(text: str) -> list[str]:
@@ -155,6 +179,77 @@ class _TokenBudgetAccumulator:
         return estimate_token_count(self.text())
 
 
+def _char_split_unbreakable(
+    unit: str, max_tokens: int, source=None, doc_id=None
+) -> List[str]:
+    """Char-split an unbreakable unit into pieces that respect both caps.
+
+    Last resort for whitespace-free units (base64 payloads etc.) whose own
+    token count exceeds the chunk cap. Contract:
+    - Every returned piece satisfies BOTH estimate_token_count(piece) <=
+      max_tokens AND len(piece) <= EMBED_MAX_TEXT_CHARS.
+    - Lossless within the unit: ''.join(pieces) == unit (modulo dropped
+      pieces).
+    - A piece that violates the char cap even at minimum splittable size
+      (pathological config only) is DROPPED with a structured ERROR naming
+      source and doc_id — dropping is an invariant backstop, not a data path.
+    - Efficiency: pieces are sliced at a char budget derived from the unit's
+      measured token density, so the exact encodes stay O(pieces), never
+      per-character.
+    """
+    src = source if source is not None else "unknown"
+    did = doc_id if doc_id is not None else "unknown"
+    # Defensive no-op: the unit already satisfies both caps.
+    if estimate_token_count(unit) <= max_tokens and len(unit) <= EMBED_MAX_TEXT_CHARS:
+        return [unit]
+
+    # Initial piece char budget from the unit's measured token density
+    # (chars/token), capped by the char cap.
+    unit_tokens = estimate_token_count(unit)
+    density = (len(unit) / unit_tokens) if unit_tokens > 0 else 1.0
+    piece_size = max(1, min(int(max_tokens * density), EMBED_MAX_TEXT_CHARS))
+
+    pieces: List[str] = []
+    pos = 0
+    n = len(unit)
+    while pos < n:
+        piece = unit[pos:pos + piece_size]
+        # Shrink until the piece fits the token cap (exact check each step;
+        # BPE is not additive, so the density estimate is only a start).
+        while len(piece) > 1 and estimate_token_count(piece) > max_tokens:
+            piece_size = max(
+                1, (piece_size * max_tokens) // estimate_token_count(piece)
+            )
+            piece = unit[pos:pos + piece_size]
+        if estimate_token_count(piece) > max_tokens:
+            # Even a single character exceeds the token cap — pathological
+            # config (max_tokens < 1); drop the piece, keep the run going.
+            logger.log(
+                f"Dropping unbreakable piece ({len(piece)} chars) from "
+                f"source={src}, doc_id={did}: a single character exceeds "
+                f"the token cap {max_tokens}.",
+                "ERROR",
+            )
+            pos += len(piece)
+            continue
+        # Char cap: pieces are never sliced above EMBED_MAX_TEXT_CHARS, so a
+        # violation here means the cap is below the minimum splittable size
+        # (pathological config) — drop the piece, log, continue.
+        if len(piece) > EMBED_MAX_TEXT_CHARS:
+            logger.log(
+                f"Dropping unbreakable piece ({len(piece)} chars > "
+                f"EMBED_MAX_TEXT_CHARS={EMBED_MAX_TEXT_CHARS}) from "
+                f"source={src}, doc_id={did}: even minimum-size pieces "
+                "violate the char cap.",
+                "ERROR",
+            )
+            pos += len(piece)
+            continue
+        pieces.append(piece)
+        pos += len(piece)
+    return pieces
+
+
 # German legal abbreviations whose period must never be treated as a sentence
 # ending (corpus is German-only). Order is irrelevant: the matcher alternation
 # is sorted longest-first at module load so longer forms always win
@@ -226,7 +321,8 @@ def split_sentences_respecting_bounds(text: str) -> List[str]:
 
 
 def pack_sentences_by_token_budget(
-    sentences: List[str], max_tokens: int = MAX_CHUNK_SIZE
+    sentences: List[str], max_tokens: int = MAX_CHUNK_SIZE,
+    source=None, doc_id=None
 ) -> List[str]:
     """Pack whole sentences into chunks within the token budget.
 
@@ -249,7 +345,9 @@ def pack_sentences_by_token_budget(
             if acc.token_count() > 0:
                 chunks.append(acc.text())
                 acc = _TokenBudgetAccumulator(max_tokens, " ")
-            chunks.extend(_split_words_by_token_budget(sentence.split(), max_tokens))
+            chunks.extend(_split_words_by_token_budget(
+                sentence.split(), max_tokens, source=source, doc_id=doc_id
+            ))
             continue
         if not acc.add(sentence, stc):
             chunks.append(acc.text())
@@ -263,7 +361,8 @@ def pack_sentences_by_token_budget(
 
 
 def _split_words_by_token_budget(
-    words: List[str], max_tokens: int = MAX_CHUNK_SIZE
+    words: List[str], max_tokens: int = MAX_CHUNK_SIZE,
+    source=None, doc_id=None
 ) -> List[str]:
     """Split a list of words into chunks that each respect the token budget.
 
@@ -276,10 +375,14 @@ def _split_words_by_token_budget(
     exceeds the cap regardless of language or content type (German compound
     words, markdown tables, long URLs, etc.).
 
-    A single word whose own token count exceeds ``max_tokens`` is emitted as
-    its own chunk — we cannot split below word granularity without destroying
-    content. This is acceptable: a 600-token single token would require ~2400
-    characters with no whitespace, which does not occur in natural text.
+    A single word whose own token count exceeds ``max_tokens`` (an
+    unbreakable unit) is NOT emitted whole: whitespace-free tokens DO occur
+    in real corpora — base64 data-URI payloads of 100k+ chars (the earlier
+    claim that such tokens cannot appear in natural text was falsified by
+    the live corpus). Preprocessing (strip_data_uris) removes the known
+    source, markdown data-URI images; any remaining oversized unbreakable
+    unit is char-split by _char_split_unbreakable so every emitted chunk
+    satisfies both the token cap and the EMBED_MAX_TEXT_CHARS char cap.
     """
     if not words:
         return []
@@ -296,14 +399,22 @@ def _split_words_by_token_budget(
             # (cannot happen below the gate by design, but guard defensively),
             # split the buffer text with _split_words_by_token_budget as a
             # last-resort fallback so no emitted chunk violates the cap.
-            # A single-unit buffer is the unbreakable-word case — emit as-is
-            # (documented above); recursing on it would not terminate.
+            # A single-unit buffer is the unbreakable-word case — char-split
+            # it (documented above); recursing on it would not terminate.
             if estimate_token_count(chunk_text) > max_tokens:
                 sub_words = chunk_text.split()
-                if len(sub_words) <= 1:
+                if not sub_words:
+                    # Degenerate whitespace-only buffer: append as-is.
                     chunks.append(chunk_text)
+                elif len(sub_words) <= 1:
+                    # Unbreakable unit: char-split under the cap contract.
+                    chunks.extend(_char_split_unbreakable(
+                        chunk_text, max_tokens, source=source, doc_id=doc_id
+                    ))
                 else:
-                    chunks.extend(_split_words_by_token_budget(sub_words, max_tokens))
+                    chunks.extend(_split_words_by_token_budget(
+                        sub_words, max_tokens, source=source, doc_id=doc_id
+                    ))
             else:
                 chunks.append(chunk_text)
             acc = _TokenBudgetAccumulator(max_tokens, " ")
@@ -313,14 +424,23 @@ def _split_words_by_token_budget(
     if acc.token_count() > 0:
         chunk_text = acc.text()
         if estimate_token_count(chunk_text) > max_tokens:
-            # A single unit whose own count exceeds max_tokens is emitted as-is
-            # (unbreakable word, documented above) — recursing on it would not
-            # terminate, so only re-split genuinely multi-word buffers.
+            # A single unit whose own count exceeds max_tokens is char-split
+            # under the cap contract (unbreakable word, documented above) —
+            # recursing on it would not terminate, so only re-split genuinely
+            # multi-word buffers.
             sub_words = chunk_text.split()
-            if len(sub_words) <= 1:
+            if not sub_words:
+                # Degenerate whitespace-only buffer: append as-is.
                 chunks.append(chunk_text)
+            elif len(sub_words) <= 1:
+                # Unbreakable unit: char-split under the cap contract.
+                chunks.extend(_char_split_unbreakable(
+                    chunk_text, max_tokens, source=source, doc_id=doc_id
+                ))
             else:
-                chunks.extend(_split_words_by_token_budget(sub_words, max_tokens))
+                chunks.extend(_split_words_by_token_budget(
+                    sub_words, max_tokens, source=source, doc_id=doc_id
+                ))
         else:
             chunks.append(chunk_text)
     return chunks
@@ -355,7 +475,8 @@ def chunk_document(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
                         # the accumulator state was inconsistent; pack it by
                         # sentence so the flush still ends at a boundary.
                         for fb in pack_sentences_by_token_budget(
-                            split_sentences_respecting_bounds(chunk_text)
+                            split_sentences_respecting_bounds(chunk_text),
+                            source=doc["source"], doc_id=doc["doc_id"],
                         ):
                             processed_chunks.append({
                                 "doc_id": doc["doc_id"],
@@ -383,7 +504,10 @@ def chunk_document(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
                 sentences = split_sentences_respecting_bounds(para)
 
                 if len(sentences) > 1:
-                    for chunk_text in pack_sentences_by_token_budget(sentences):
+                    for chunk_text in pack_sentences_by_token_budget(
+                        sentences,
+                        source=doc["source"], doc_id=doc["doc_id"],
+                    ):
                         processed_chunks.append({
                             "doc_id": doc["doc_id"],
                             "chunk_id": chunk_id,
@@ -395,7 +519,10 @@ def chunk_document(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
                 else:
                     # Fallback to word-based splitting if no sentences were found.
                     # Token-aware so no chunk exceeds cap even for German compounds.
-                    para_chunks = _split_words_by_token_budget(para.split())
+                    para_chunks = _split_words_by_token_budget(
+                        para.split(),
+                        source=doc["source"], doc_id=doc["doc_id"],
+                    )
 
                     for chunk_text in para_chunks:
                         processed_chunks.append({
@@ -417,7 +544,8 @@ def chunk_document(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
                         # Defensive: pack by sentence so the flush ends at a
                         # sentence boundary (F3), never mid-sentence.
                         for fb in pack_sentences_by_token_budget(
-                            split_sentences_respecting_bounds(chunk_text)
+                            split_sentences_respecting_bounds(chunk_text),
+                            source=doc["source"], doc_id=doc["doc_id"],
                         ):
                             processed_chunks.append({
                                 "doc_id": doc["doc_id"],
@@ -451,7 +579,8 @@ def chunk_document(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
                         # Defensive: pack by sentence so the flush ends at a
                         # sentence boundary (F3), never mid-sentence.
                         for fb in pack_sentences_by_token_budget(
-                            split_sentences_respecting_bounds(chunk_text)
+                            split_sentences_respecting_bounds(chunk_text),
+                            source=doc["source"], doc_id=doc["doc_id"],
                         ):
                             processed_chunks.append({
                                 "doc_id": doc["doc_id"],
@@ -479,7 +608,8 @@ def chunk_document(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
                 # Defensive: pack by sentence so the final flush ends at a
                 # sentence boundary (F3), never mid-sentence.
                 for fb in pack_sentences_by_token_budget(
-                    split_sentences_respecting_bounds(chunk_text)
+                    split_sentences_respecting_bounds(chunk_text),
+                    source=doc["source"], doc_id=doc["doc_id"],
                 ):
                     processed_chunks.append({
                         "doc_id": doc["doc_id"],

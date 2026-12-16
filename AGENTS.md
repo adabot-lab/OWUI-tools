@@ -83,9 +83,10 @@ Compose include-trees. Python-first. Deploy target: .209.
   `origin/dev` by design (local-only commits; no push without explicit user
   instruction). Before trusting the remote-tracking ref, check live with
   `git ls-remote origin dev`.
-- **Sparse checkout:** the local working tree excludes parts of the tracked
-  tree (`core.sparseCheckout=true`; e.g. all of `RAG/01_My_Little_RAG_Ingestion/`
-  is absent locally). Read excluded files via `git show dev:<path>`.
+- **Sparse checkout:** sparse patterns exist in `.git/info/sparse-checkout`
+  (`core.sparseCheckout=true`), but `RAG/01_My_Little_RAG_Ingestion/` IS
+  materialized locally (byte-identical to dev HEAD, verified 2026-12-16).
+  Genuinely absent files can still be read via `git show dev:<path>`.
 - **`litellm/config/strip_hermes.py`:** LiteLLM pre-call hook that rewrites
   "Hermes Agent"/"Hermes" -> "the agent" in system prompts before requests
   to zai/glm models are forwarded (case-sensitive on purpose).
@@ -120,6 +121,17 @@ Compose include-trees. Python-first. Deploy target: .209.
     - **Mass-removal guard:** ingestion stops with a preview when
       >= max(20% of stored files, 20 files) vanish, unless
       `MASS_REMOVAL_MANIFEST` covers them.
+    - **Oversized-chunk guards (plan 261216):** markdown base64 data-URI
+      images are stripped at preprocessing (`[Bild]` / `[Bild: <alt>]`
+      placeholder, all suffixes); any remaining unbreakable unit is
+      char-split so no emitted chunk exceeds `EMBED_MAX_TEXT_CHARS`
+      (lossless join; drop + ERROR only as last resort, naming source +
+      doc_id); `EMBED_MAX_TEXT_CHARS` (default 10000, env-tunable) has a
+      startup alignment check (`> MAX_CHUNK_SIZE * 4`), and the Qdrant
+      embed guard skips-not-aborts on it.
+    - **Truthful error exit:** `_fail_if_errors` — any ERROR-level log
+      event (incl. not-fully-embedded files) makes the run exit 1;
+      `compose --exit-code-from` propagates it.
   - `RAG/02_My_Little_RAG/` — production retrieval service
     (`my_little_rag-retrieval`; MCP + OpenAPI transports; reranker add-on
     `reranker.py`, fails open).

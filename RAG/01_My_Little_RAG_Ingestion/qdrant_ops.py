@@ -14,6 +14,7 @@ from config import (
     QDRANT_PORT,
     CHUNKS_DIR,
     BM25_LANGUAGE,
+    EMBED_MAX_TEXT_CHARS,
     embedding_semaphore,
 )
 from logger import logger
@@ -300,15 +301,16 @@ def update_qdrant_index(new_chunks: List[Dict[str, Any]], changed_doc_ids_by_col
                         # Extract texts for batch embedding
                         texts = [chunk["text"] for chunk in batch]
 
-                        # Skip extremely long chunks in batch
+                        # Skip extremely long chunks in batch (char cap is
+                        # the config-visible EMBED_MAX_TEXT_CHARS constant)
                         filtered_texts = []
                         filtered_chunks = []
                         for j, text in enumerate(texts):
-                            if len(text) <= 10000:  # Limit text length
+                            if len(text) <= EMBED_MAX_TEXT_CHARS:
                                 filtered_texts.append(text)
                                 filtered_chunks.append(batch[j])
                             else:
-                                logger.log(f"Skipping extremely long chunk ({len(text)} chars) in batch {batch_number}/{total_batches} in collection {collection_name}", "WARNING")
+                                logger.log(f"Skipping extremely long chunk ({len(text)} chars > EMBED_MAX_TEXT_CHARS={EMBED_MAX_TEXT_CHARS}) in batch {batch_number}/{total_batches} in collection {collection_name}", "WARNING")
                                 failed_chunks += 1
 
                         if not filtered_texts:

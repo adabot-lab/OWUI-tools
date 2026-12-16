@@ -165,6 +165,20 @@ class FakeEmbeddings:
         return [[0.0] * 1024 for _ in texts]
 
 
+class PartialEmbeddings:
+    """Correct-size vectors for every text except the last (partial embed).
+
+    Drives the natural partial-file failure path: the failing chunk is
+    skipped at vector validation, so its file is not fully embedded and
+    qdrant_ops logs an ERROR ("File not fully embedded ...").
+    """
+
+    def embed_documents(self, texts):
+        vectors = [[0.0] * 1024 for _ in texts]
+        vectors[-1] = [0.0] * 512  # fails VECTOR_SIZE validation
+        return vectors
+
+
 # ------------------------------------------------------------- defect 1
 
 def test_deletion_only_collection_processed(env):
@@ -698,3 +712,48 @@ def test_main_returns_not_exits_on_no_changes(env):
          patch.object(m["main"], "get_embedding_function", side_effect=AssertionError("no embedding on no-op")):
         m["main"].main()  # must not raise
     assert fake.upsert_collections == []
+
+
+# ------------------------------------------------- plan 261216: truthful exit
+
+def test_config_embed_chars_alignment_check(env, monkeypatch):
+    """EMBED_MAX_TEXT_CHARS must exceed MAX_CHUNK_SIZE * 4 at startup."""
+    m = env
+    monkeypatch.setattr(m["config"], "MAX_CHUNK_SIZE", 600)
+    monkeypatch.setattr(m["config"], "EMBED_MAX_TEXT_CHARS", 2400)  # == 600 * 4
+    with pytest.raises(SystemExit, match="EMBED_MAX_TEXT_CHARS"):
+        m["config"].validate_required_env()
+    monkeypatch.setattr(m["config"], "EMBED_MAX_TEXT_CHARS", 10000)  # aligned
+    m["config"].validate_required_env()  # must not raise
+
+
+def _write_multichunk_doc(m):
+    """One new doc that deterministically produces several chunks."""
+    write_doc(m["input"], "coll_a/big.md", "Satz eins. " * 400)
+
+
+def test_main_exits_nonzero_when_errors_logged(env):
+    """Partial-file scenario: a chunk fails to embed, qdrant_ops logs ERROR
+    ("File not fully embedded"), main() must exit with SystemExit(1)."""
+    m = env
+    _write_multichunk_doc(m)
+    fake = FakeQdrantClient(collections=[])
+    with patch.object(m["qdrant_ops"], "QdrantClient", return_value=fake), \
+         patch.object(m["main"], "get_embedding_function", return_value=PartialEmbeddings()):
+        with pytest.raises(SystemExit) as exc_info:
+            m["main"].main()
+    assert exc_info.value.code == 1
+    # The ERROR event that triggered the exit is present in the log.
+    assert any("not fully embedded" in e for e in m["qdrant_ops"].logger.errors)
+
+
+def test_main_clean_full_run_no_systemexit(env):
+    """Fully successful run (all chunks embedded) completes without SystemExit."""
+    m = env
+    _write_multichunk_doc(m)
+    fake = FakeQdrantClient(collections=[])
+    with patch.object(m["qdrant_ops"], "QdrantClient", return_value=fake), \
+         patch.object(m["main"], "get_embedding_function", return_value=FakeEmbeddings()):
+        m["main"].main()  # must not raise
+    assert "coll_a" in fake.upsert_collections
+    assert m["qdrant_ops"].logger.errors == []

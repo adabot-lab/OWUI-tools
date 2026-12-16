@@ -21,7 +21,7 @@ from config import (
     MASS_REMOVAL_MANIFEST,
 )
 from logger import logger
-from chunking import remove_yaml_front_matter
+from chunking import remove_yaml_front_matter, strip_data_uris
 
 
 class MassRemovalError(RuntimeError):
@@ -508,6 +508,10 @@ def load_documents_incremental() -> tuple[List[Dict[str, Any]], Dict[str, List[i
 
                         # Remove YAML front matter from the document
                         text = remove_yaml_front_matter(text)
+                        # Strip base64 data-URI images (whitespace-free 100k+
+                        # char unbreakable tokens); placeholder keeps the
+                        # alt-text provenance. Applies to all suffixes.
+                        text = strip_data_uris(text)
                 except Exception as e:
                     logger.log(f"Could not read file {path}: {e}", "WARNING")
                     continue
