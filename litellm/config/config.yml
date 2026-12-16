@@ -289,11 +289,37 @@ model_list:
       model: openrouter/deepseek/deepseek-v4-flash
       api_key: os.environ/OPENROUTER_API_KEY
 
+  # Manual alias, added 2026-12-16 (user request): Meta Muse Ember 1.1 via
+  # OpenRouter for MANUAL Hermes testing — NOT bound to any hermes-* virtual,
+  # no effort pin, no fallback-chain membership. Lightweight execution model,
+  # successor to Muse Ember, released 2026-12-08. Prices from
+  # openrouter.ai/meta/muse-ember-1.1, checked 2026-12-16 and probe-verified
+  # live through our OPENROUTER_API_KEY (completion usage cost matched the
+  # listed rates exactly). Multimodal text+image+file+audio+video -> text;
+  # context 1048576 (OpenRouter /models). Reasoning via OpenRouter `reasoning`
+  # param, unknown client params dropped via drop_params.
+  - model_name: openrouter-muse-ember-1.1
+    litellm_params:
+      model: openrouter/meta/muse-ember-1.1
+      api_key: os.environ/OPENROUTER_API_KEY
+      drop_params: true
+      input_cost_per_token: 0.00000007         # $0.07 / 1M
+      output_cost_per_token: 0.00000035        # $0.35 / 1M
+      cache_read_input_token_cost: 0.000000002 # $0.002 / 1M cache-read
+    model_info:
+      max_input_tokens: 1048576
+
   # ==================== DEEPSEEK ====================
   # deepseek-chat and deepseek-reasoner are deprecated;
   # both map to deepseek-v4-flash (non-thinking vs thinking mode).
   # deepseek-v4-flash supports both modes via parameter.
-  # v4 pricing (checked 2026-08-31, api-docs.deepseek.com/quick_start/pricing):
+  # 2026-12-14 DeepSeek moved the rolling deepseek-flash name (and legacy ids
+  # deepseek-v4-flash / deepseek-v4-flash-vision-exp) to checkpoint
+  # DeepSeek-V4.1-Flash-1214, billed at the Flash price (changelog
+  # api-docs.deepseek.com/news/news261214/; live-verified 2026-12-16: our
+  # deepseek-v4-flash probe 200'd, served model = deepseek-flash, badge 1214).
+  # Pricing re-checked 2026-12-16, api-docs.deepseek.com/quick_start/pricing:
+  # $0.15 input (cache-miss) / $0.60 output off-peak, $0.003 cache-hit.
   # PEAK Mon-Fri 01:00-04:00 & 06:00-10:00 UTC = 2x off-peak; all else off-peak.
   # Static costs encode OFF-PEAK (scheduled LLM usage targets off-peak; litellm
   # cannot vary price by time of day). Price suffixes dropped from BOTH flash
@@ -306,9 +332,9 @@ model_list:
     litellm_params:
       model: deepseek/deepseek-v4-flash
       api_key: os.environ/DEEPSEEK_API_KEY
-      input_cost_per_token: 0.00000022          # $0.22 / 1M off-peak (peak $0.44)
-      output_cost_per_token: 0.00000066         # $0.66 / 1M off-peak (peak $1.32)
-      cache_read_input_token_cost: 0.000000007  # $0.007 / 1M cache-hit (peak $0.014)
+      input_cost_per_token: 0.00000015         # $0.15 / 1M off-peak (peak $0.30)
+      output_cost_per_token: 0.0000006         # $0.60 / 1M off-peak (peak $1.20)
+      cache_read_input_token_cost: 0.000000003 # $0.003 / 1M cache-hit (peak $0.006)
 
   - model_name: deepseek-v4-pro(0.435/0.87)
     litellm_params:
