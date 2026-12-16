@@ -347,3 +347,17 @@ def test_char_split_drops_impossible_piece_with_error(monkeypatch):
     assert "source=test/src.md" in errors
     assert "doc_id=42" in errors
     assert "EMBED_MAX_TEXT_CHARS" in errors
+
+
+def test_whitespace_only_word_list_respects_caps_and_lossless():
+    """Direct-call contract for a whitespace-only word list (unreachable via
+    repo callers — .split() never yields whitespace-only units; pins the
+    behavior after the emit-as-is branch removal): the flush path must never
+    emit an over-cap chunk, and the join stays lossless."""
+    unit = " " * 3000
+    chunks = chunking._split_words_by_token_budget([unit], max_tokens=10)
+    assert chunks
+    for c in chunks:
+        assert chunking.estimate_token_count(c) <= 10, f"over-cap chunk: {len(c)} chars"
+        assert len(c) <= chunking.EMBED_MAX_TEXT_CHARS
+    assert "".join(chunks) == unit

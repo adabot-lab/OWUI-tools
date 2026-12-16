@@ -403,10 +403,12 @@ def _split_words_by_token_budget(
             # it (documented above); recursing on it would not terminate.
             if estimate_token_count(chunk_text) > max_tokens:
                 sub_words = chunk_text.split()
-                if not sub_words:
-                    # Degenerate whitespace-only buffer: append as-is.
-                    chunks.append(chunk_text)
-                elif len(sub_words) <= 1:
+                # len==0 (degenerate whitespace-only buffer, unreachable via
+                # repo callers — word lists derive from str.split()) and
+                # len==1 (unbreakable unit) both route into the char-split,
+                # whose under-caps no-op returns the unit unchanged — so the
+                # cap invariant holds unconditionally.
+                if len(sub_words) <= 1:
                     # Unbreakable unit: char-split under the cap contract.
                     chunks.extend(_char_split_unbreakable(
                         chunk_text, max_tokens, source=source, doc_id=doc_id
@@ -429,11 +431,10 @@ def _split_words_by_token_budget(
             # recursing on it would not terminate, so only re-split genuinely
             # multi-word buffers.
             sub_words = chunk_text.split()
-            if not sub_words:
-                # Degenerate whitespace-only buffer: append as-is.
-                chunks.append(chunk_text)
-            elif len(sub_words) <= 1:
-                # Unbreakable unit: char-split under the cap contract.
+            if len(sub_words) <= 1:
+                # Unbreakable unit (or degenerate whitespace-only buffer,
+                # unreachable via repo callers): char-split under the cap
+                # contract.
                 chunks.extend(_char_split_unbreakable(
                     chunk_text, max_tokens, source=source, doc_id=doc_id
                 ))

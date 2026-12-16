@@ -757,3 +757,59 @@ def test_main_clean_full_run_no_systemexit(env):
         m["main"].main()  # must not raise
     assert "coll_a" in fake.upsert_collections
     assert m["qdrant_ops"].logger.errors == []
+
+
+# ------------------------------------------- plan 261216 residue: pin tests
+
+def test_load_documents_incremental_strips_data_uris(env):
+    """Pin the metadata.py strip-at-load call site: load_documents_incremental
+    returns doc text with base64 data-URI images already stripped to the
+    ``[Bild: <alt>]`` placeholder. Removing the strip_data_uris call from
+    metadata.py must fail this test (the strip unit tests alone do not —
+    that was the coverage gap)."""
+    m = env
+    payload = "QUJD" * 125  # 500 chars of base64 alphabet
+    write_doc(
+        m["input"], "coll_a/bild.md",
+        "Vor dem Bild.\n\n"
+        "![Abbildung3](data:image/png;base64," + payload + ")\n\n"
+        "Nach dem Bild.\n",
+    )
+    new_docs, _ = m["metadata_mod"].load_documents_incremental()
+    assert len(new_docs) == 1
+    text = new_docs[0]["text"]
+    assert "data:" not in text, "data-URI survived the load path"
+    assert "base64" not in text
+    assert "`[Bild: Abbildung3]`" in text
+    assert "Vor dem Bild." in text and "Nach dem Bild." in text
+
+
+def test_embed_guard_uses_configured_embed_max_text_chars(env, monkeypatch):
+    """Pin the qdrant embed guard to the CONFIGURED EMBED_MAX_TEXT_CHARS:
+    with the cap reconfigured small, an over-cap chunk never reaches the
+    embedder (skipped with a WARNING) while an under-cap chunk is embedded
+    and upserted. Reverting the guard to a hardcoded 10000 must fail this
+    test (the startup alignment check alone does not — that was the gap)."""
+    m = env
+    monkeypatch.setattr(m["qdrant_ops"], "EMBED_MAX_TEXT_CHARS", 10)
+    short = {"doc_id": 1, "chunk_id": 0, "text": "kurz", "source": "s1",
+             "collection_name": "coll_a"}
+    over_cap = {"doc_id": 2, "chunk_id": 0, "text": "x" * 11, "source": "s2",
+                "collection_name": "coll_a"}
+
+    seen = []
+
+    class RecordingEmbeddings:
+        def embed_documents(self, texts):
+            seen.extend(texts)
+            return [[0.0] * 1024 for _ in texts]
+
+    fake = FakeQdrantClient(collections=["coll_a"])
+    with patch.object(m["qdrant_ops"], "QdrantClient", return_value=fake):
+        m["qdrant_ops"].update_qdrant_index([short, over_cap], {}, RecordingEmbeddings())
+
+    assert seen == ["kurz"], "over-cap text must never reach the embedder"
+    assert fake.collections["coll_a"].get(1, 0) == 1, "under-cap chunk upserted"
+    assert fake.collections["coll_a"].get(2, 0) == 0, "over-cap chunk skipped"
+    assert any("Skipping extremely long chunk" in w
+               for w in m["qdrant_ops"].logger.warnings)
