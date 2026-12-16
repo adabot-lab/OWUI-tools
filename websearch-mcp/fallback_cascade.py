@@ -29,6 +29,10 @@ Gating rules (D2/D3):
 - Nothing here runs for a page outside the block class, and nothing here runs
   before the ladder has produced its own verdict (no early interception — D6
   was declined).
+- A block-class host listed in ``CASCADE_WAYBACK_ONLY_DOMAINS`` (comma
+  separated, default empty = inert) skips BOTH hosted tiers — both are
+  measured failing on that domain — and serves from wayback alone; wayback
+  off or snapshot-less degrades to the same honest ``None``.
 
 Honesty rules:
 
@@ -74,6 +78,7 @@ CASCADE_ENV = "USE_FALLBACK_CASCADE"
 ZENROWS_KEY_ENV = "ZENROWS_API_KEY"
 BROWSERLESS_KEY_ENV = "BROWSERLESS_API_KEY"
 WAYBACK_ENV = "USE_WAYBACK_TIER"
+WAYBACK_ONLY_DOMAINS_ENV = "CASCADE_WAYBACK_ONLY_DOMAINS"
 
 _TRUTHY = ("yes", "true", "1", "on")
 
@@ -102,13 +107,37 @@ def browserless_key() -> Optional[str]:
     return (os.getenv(BROWSERLESS_KEY_ENV) or "").strip() or None
 
 
+def wayback_only_domains() -> list[str]:
+    """Block-class domains that skip both hosted tiers (comma-split, stripped,
+    lowercased; empty list when unset = the route is fully inert)."""
+    raw = os.getenv(WAYBACK_ONLY_DOMAINS_ENV, "")
+    return [d for d in (part.strip().lower() for part in raw.split(",")) if d]
+
+
+def is_wayback_only(url: str) -> bool:
+    """True when ``url``'s host is a listed wayback-only domain or a
+    subdomain of one (``host == d or host.endswith("." + d)``)."""
+    listed = wayback_only_domains()
+    if not listed:
+        return False
+    try:
+        host = (urllib.parse.urlsplit(url or "").hostname or "").lower()
+    except ValueError:
+        return False
+    if not host:
+        return False
+    return any(host == d or host.endswith("." + d) for d in listed)
+
+
 def config_summary() -> dict:
-    """Key *presence* only — never a value — for health_check and deploy checks."""
+    """Key *presence* only — never a key value — for health_check and deploy
+    checks; ``wayback_only_domains`` carries domain names, not secrets."""
     return {
         "enabled": cascade_enabled(),
         "zenrows": zenrows_key() is not None,
         "browserless": browserless_key() is not None,
         "wayback": wayback_enabled(),
+        "wayback_only_domains": wayback_only_domains(),
         "reddit_route": cascade_enabled() and browserless_key() is not None,
     }
 
@@ -339,6 +368,16 @@ async def run_cascade(url: str, clean: Callable[[str, str], str]) -> Optional[di
     eligible tier failed. Never raises.
     """
     if not cascade_enabled() or not is_block_class(url):
+        return None
+
+    if is_wayback_only(url):
+        # Both hosted tiers are measured failing on this domain — skip the
+        # burn and serve from the free wayback tier alone (an honest None
+        # when wayback cannot serve either).
+        print(f"fallback: wayback-only route (hosted tiers skipped) for {url}",
+              flush=True)
+        if wayback_enabled():
+            return await _wayback_fetch(url, clean)
         return None
 
     key = zenrows_key()

@@ -202,6 +202,7 @@ def test_config_summary_presence_only(monkeypatch):
     summary = fc.config_summary()
     assert summary == {"enabled": True, "zenrows": True,
                        "browserless": False, "wayback": True,
+                       "wayback_only_domains": [],
                        "reddit_route": False}
     assert FAKE_ZENROWS_KEY not in repr(summary)
 
@@ -426,6 +427,79 @@ def test_httpx_loggers_suppress_request_urls(capsys):
     assert FAKE_ZENROWS_KEY not in capsys.readouterr().err
 
 
+# ── wayback-only domain route (CASCADE_WAYBACK_ONLY_DOMAINS) ────────────────
+
+def test_wayback_only_domain_skips_both_hosted_tiers(monkeypatch):
+    """Both hosted keys present, yet zero hosted requests — wayback serves."""
+    _gate_cascade(monkeypatch, enabled=True, zenrows=FAKE_ZENROWS_KEY,
+                  browserless=FAKE_BROWSERLESS_KEY, wayback=True)
+    monkeypatch.setenv("CASCADE_WAYBACK_ONLY_DOMAINS", "g2.com")
+    recorder = Recorder({ZENROWS_HOST: httpx.Response(200, text=GOOD_HTML),
+                         BROWSERLESS_HOST: BROWSERLESS_OK,
+                         WAYBACK_API_HOST: WAYBACK_AVAILABLE,
+                         WAYBACK_SNAPSHOT_HOST: httpx.Response(200, text=GOOD_HTML)})
+    _patch_httpx(monkeypatch, recorder)
+
+    served = asyncio.run(
+        fc.run_cascade("https://www.g2.com/products/notion/reviews", _CLEAN))
+    assert served["via"] == "wayback"
+    assert served["wayback_snapshot_date"] == "2026-12-03"
+    assert recorder.hosts() == [WAYBACK_API_HOST, WAYBACK_SNAPSHOT_HOST]
+
+
+def test_wayback_only_matches_domain_boundaries(monkeypatch):
+    monkeypatch.setenv("CASCADE_WAYBACK_ONLY_DOMAINS", " G2.com ,, glassdoor.com ")
+    # comma-split, strip, drop empties, lowercase (D1 list semantics)
+    assert fc.wayback_only_domains() == ["g2.com", "glassdoor.com"]
+
+    monkeypatch.setenv("CASCADE_WAYBACK_ONLY_DOMAINS", "g2.com")
+    for url in ("https://g2.com/",
+                "https://www.g2.com/products/slack/reviews",
+                "https://sub.g2.com/page"):
+        assert fc.is_wayback_only(url) is True, url
+    for url in ("https://notg2.com/",
+                "https://g2.com.evil.com/",
+                "https://glassdoor.com/Reviews/index.htm"):
+        assert fc.is_wayback_only(url) is False, url
+
+
+def test_wayback_only_with_wayback_disabled_returns_none(monkeypatch, capsys):
+    _gate_cascade(monkeypatch, enabled=True, zenrows=FAKE_ZENROWS_KEY,
+                  browserless=FAKE_BROWSERLESS_KEY, wayback=False)
+    monkeypatch.setenv("CASCADE_WAYBACK_ONLY_DOMAINS", "g2.com")
+    recorder = Recorder({})
+    _patch_httpx(monkeypatch, recorder)
+
+    assert asyncio.run(fc.run_cascade("https://www.g2.com/", _CLEAN)) is None
+    assert recorder.urls == []  # zero requests — hosted tiers included
+    captured = capsys.readouterr()
+    assert "wayback-only route (hosted tiers skipped)" in captured.out
+
+
+def test_wayback_only_glassdoor_keeps_full_cascade(monkeypatch):
+    _gate_cascade(monkeypatch, enabled=True, zenrows=FAKE_ZENROWS_KEY,
+                  browserless=FAKE_BROWSERLESS_KEY, wayback=True)
+    monkeypatch.setenv("CASCADE_WAYBACK_ONLY_DOMAINS", "g2.com")
+    recorder = Recorder({ZENROWS_HOST: httpx.Response(200, text=GOOD_HTML),
+                         BROWSERLESS_HOST: BROWSERLESS_OK,
+                         WAYBACK_API_HOST: WAYBACK_AVAILABLE,
+                         WAYBACK_SNAPSHOT_HOST: httpx.Response(200, text=GOOD_HTML)})
+    _patch_httpx(monkeypatch, recorder)
+
+    served = asyncio.run(
+        fc.run_cascade("https://glassdoor.com/Reviews/index.htm", _CLEAN))
+    assert served["via"] == "zenrows"  # primary first — cascade order preserved
+    assert recorder.hosts() == [ZENROWS_HOST]
+
+
+def test_wayback_only_domains_default_inert(monkeypatch):
+    """Unset knob = behavior unchanged: no list, no match, empty summary key."""
+    monkeypatch.delenv("CASCADE_WAYBACK_ONLY_DOMAINS", raising=False)
+    assert fc.wayback_only_domains() == []
+    assert fc.is_wayback_only("https://www.g2.com/") is False
+    assert fc.config_summary()["wayback_only_domains"] == []
+
+
 # ── server wiring: ordinary pages are untouched ─────────────────────────────
 
 def _ordinary_routes():
@@ -534,12 +608,14 @@ def test_health_check_reports_cascade_presence_only(monkeypatch):
 
     _gate_cascade(monkeypatch, enabled=True, zenrows=FAKE_ZENROWS_KEY,
                   browserless=None, wayback=True)
+    monkeypatch.setenv("CASCADE_WAYBACK_ONLY_DOMAINS", "g2.com")
     monkeypatch.setattr(server, "USE_SEARXNG_SEARCH", False)
     monkeypatch.setattr(server, "USE_REDDIT_BACKEND", False)
 
     payload = json.loads(asyncio.run(server.health_check()))
     assert payload["config"]["FALLBACK_CASCADE"] == {
         "enabled": True, "zenrows": True, "browserless": False, "wayback": True,
+        "wayback_only_domains": ["g2.com"],
         "reddit_route": False,
     }
     assert FAKE_ZENROWS_KEY not in json.dumps(payload)

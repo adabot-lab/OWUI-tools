@@ -63,6 +63,15 @@ Compose include-trees. Python-first. Deploy target: .209.
   `Error in standalone SSE writer` (`anyio.ClosedResourceError`) ERROR
   traceback — upstream python-sdk #3833 closed not-planned for 1.x; do not
   chase it. Triage detail: vault `Infra/Services/websearch-mcp.md`.
+- websearch-mcp block-class fallback cascade (`fallback_cascade.run_cascade`,
+  g2.com + glassdoor) runs the tier ladder zenrows → browserless → wayback.
+  `CASCADE_WAYBACK_ONLY_DOMAINS` (comma-separated, default empty = inert)
+  routes a listed domain straight to the wayback tier, skipping both hosted
+  tiers: `g2.com` is wayback-only on .209 because both hosted tiers are
+  measured failing on g2 (ZenRows 422/504 after ~35–180 s, uncharged;
+  Browserless `ok=false` ~21 s, ~10 units/call; Wayback serves ~5–15 s). Do
+  not remove `g2.com` from the list without a fresh measured clearance;
+  glassdoor stays on the full cascade.
 
 ## Repo topology & RAG (fleet reference; topology 2026-11-03, ingestion guards 2026-11-13)
 
