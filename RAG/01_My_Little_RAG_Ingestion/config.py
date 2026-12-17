@@ -38,6 +38,11 @@ QDRANT_PORT = int(os.getenv("QDRANT_PORT", 6333))
 MAX_CHUNK_SIZE = int(os.getenv("MAX_CHUNK_SIZE", 600))  # Maximum tokens per chunk
 MIN_CHUNK_SIZE = int(os.getenv("MIN_CHUNK_SIZE", 200))  # Minimum tokens per chunk
 CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", 100))    # Reserved: overlap between chunks (not yet implemented in chunking logic)
+# Qdrant/embed guard cap in chars: a single embedded text above this is
+# skipped (not aborted) at embed time. Named constant keeps the skip-not-abort
+# guard config-visible; must stay comfortably above the largest chunk the
+# chunker can emit (startup alignment check in validate_required_env).
+EMBED_MAX_TEXT_CHARS = int(os.getenv("EMBED_MAX_TEXT_CHARS", "10000"))
 
 # BM25 configuration
 BM25_LANGUAGE = os.getenv("BM25_LANGUAGE", "german")
@@ -90,6 +95,17 @@ def validate_required_env():
         raise SystemExit(
             f"[RAG/01 ingestion] Missing required environment variables: {', '.join(missing)}\n"
             "Copy RAG/.env.example to the compose project .env and set the listed variables."
+        )
+    # Startup alignment check: 4 chars/token is the heuristic upper bound, so
+    # the embed guard must stay comfortably above the largest chunk the
+    # chunker can emit (MAX_CHUNK_SIZE tokens), otherwise max-size chunks
+    # would be skipped at embed time. References the module-level constants
+    # (not re-read env) so tests can monkeypatch them.
+    if EMBED_MAX_TEXT_CHARS <= MAX_CHUNK_SIZE * 4:
+        raise SystemExit(
+            f"[RAG/01 ingestion] EMBED_MAX_TEXT_CHARS ({EMBED_MAX_TEXT_CHARS}) must be greater than "
+            f"MAX_CHUNK_SIZE * 4 ({MAX_CHUNK_SIZE * 4}): 4 chars/token is the heuristic upper bound, "
+            "and the embed guard must stay comfortably above the largest chunk the chunker can emit."
         )
 
 

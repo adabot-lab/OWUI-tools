@@ -9,6 +9,7 @@ the deprecated HTTP+SSE or stdio transports.
 """
 
 import asyncio
+import logging
 import os
 import urllib.parse
 from typing import Optional
@@ -35,11 +36,19 @@ except ImportError:
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
+import fallback_cascade
 import reddit_backend
 from reddit_backend import (SEARCH_SORTS, TIME_RANGES, parse_reddit_url,
                             search_feeds)
-from reddit_backend import fetch_reddit as reddit_fetch
 from reddit_backend import gate_status as reddit_gate_status
+
+# ── Logging hygiene ──────────────────────────────────────────────────────────
+# httpx/httpcore's INFO loggers print the full request URL — including hosted
+# fallback-tier credentials (?apikey=… for ZenRows, ?token=… for Browserless).
+# Under uvicorn's INFO logging config those lines land in container logs, so
+# pin both loggers to WARNING.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
@@ -211,6 +220,49 @@ def _clean_html(html: str, url: str) -> str:
         return f"Page content could not be extracted from {url}. The page may contain mostly images, videos, or JavaScript."
 
     return text.strip()
+
+
+_REDDIT_BANNER_LINES = frozenset({
+    # Fixed page-state banners that ride the served extraction (survey
+    # 261215, banner recheck 261215): whole-line exact matches only.
+    # Prose, per-comment placeholders ("Comment deleted by user") and
+    # rotating ad copy are never touched (accepted residue).
+    "Archived post. New comments cannot be posted and votes cannot be cast.",
+    "Moderator Announcement Read More »",
+})
+
+
+def _strip_reddit_banners(text: str) -> str:
+    """Drop stable banner lines from reddit served text.
+
+    The archived-post notice and the moderator-announcement header are
+    page-state chrome: byte-identical wherever they appear (survey 261215
+    § 5; the 2026-12-14 t2 capture carries the same mod banner). Only
+    whole lines exactly equal to a pinned string are dropped, so a
+    comment that merely quotes a banner survives.
+    """
+    return "\n".join(
+        line for line in text.split("\n")
+        if line.strip() not in _REDDIT_BANNER_LINES
+    )
+
+
+def _clean_reddit_text(html: str, url: str) -> str:
+    """Single-pass text extraction for the reddit route.
+
+    The default `_clean_html` chain lets trafilatura run its fallback pass,
+    which merges two extraction orders on shreddit markup and emits every
+    comment twice (measured 2026-12-14, plan 261214b). `fast=True` disables
+    the fallback passes, so the merge cannot happen. Falls back to the
+    standard chain when single-pass extraction yields nothing usable.
+    Stable banner lines are stripped on both return paths (survey 261215,
+    banner recheck 261215).
+    """
+    if trafilatura is not None:
+        text = trafilatura.extract(html, fast=True)
+        if text and len(text.strip()) >= 50:
+            return _strip_reddit_banners(text.strip())
+    return _strip_reddit_banners(_clean_html(html, url))
 
 
 def _extract_links(html: str, base_url: str, max_links: int = 200) -> list[dict]:
@@ -474,6 +526,32 @@ async def _fetch_with_browser(url: str) -> tuple[Optional[str], Optional[str]]:
         return None, None
 
 
+def _html_title_and_text(html: str, url: str) -> tuple[str, str]:
+    """Extract the page title and cleaned text — one definition for every caller."""
+    if BeautifulSoup is None:  # callers guard already; keep the type narrow here
+        return "", _clean_html(html, url)
+    soup = BeautifulSoup(html, "html.parser")
+    title = ""
+    if soup.title:
+        title = soup.title.get_text(strip=True)
+    elif soup.find("h1"):
+        title = soup.find("h1").get_text(strip=True)
+    return title, _clean_html(html, url)
+
+
+async def _fallback_degrade(url: str, title: str,
+                            cleaned: Optional[str]) -> Optional[dict]:
+    """Run the block-class fallback cascade when the ladder result is still a block.
+
+    Returns {html, via[, wayback_snapshot_date]} or None. All gating lives in
+    `fallback_cascade` (cascade enabled, block class, env keys), so an ordinary
+    page costs one cheap `detect_block` call and never reaches a hosted tier.
+    """
+    if not fallback_cascade.detect_block(title, cleaned):
+        return None
+    return await fallback_cascade.run_cascade(url, clean=_clean_html)
+
+
 async def _fetch_page(url: str, max_length: int = PAGE_MAX_CONTENT_LENGTH, include_links: bool = False) -> dict:
     """Fetch a URL and return its cleaned text content."""
     if _is_pdf_url(url):
@@ -490,14 +568,52 @@ async def _fetch_page(url: str, max_length: int = PAGE_MAX_CONTENT_LENGTH, inclu
     if USE_REDDIT_BACKEND:
         parsed = parse_reddit_url(url)
         if parsed is not None:
-            return await reddit_fetch(parsed, url, max_length,
-                                      REDDIT_MIN_INTERVAL, REDDIT_CACHE_TTL)
+            # No free route exists for Reddit (feeds retired 2026-11; the
+            # direct site is bot-management-walled): serve straight from the
+            # hosted Browserless tier — never through the stealth/CDP ladder.
+            served = await fallback_cascade.run_reddit_route(url, _clean_html)
+            if served is None:
+                return {
+                    "url": url,
+                    "title": "",
+                    "content_length": 0,
+                    "truncated": False,
+                    "error": ("reddit hosted route unavailable: the Browserless "
+                              "tier failed, is unkeyed, or the cascade is off"),
+                    "backend_unavailable": True,
+                }
+            # Title: smart-scrape's onlyMainContent strips <head>, so the
+            # served HTML carries no <title>; the response's metadata.title
+            # is the reliable source (present on every success response).
+            meta = served.get("metadata") or {}
+            title = str(meta.get("title") or "").strip()
+            # Text: single-pass extraction — the default chain's fallback
+            # pass merges two extraction orders on shreddit markup and
+            # duplicates every comment (plan 261214b).
+            cleaned = _clean_reddit_text(served["html"], url)
+            if not title:
+                title, _ = _html_title_and_text(served["html"], url)
+            truncated = len(cleaned) > max_length
+            if truncated:
+                cleaned = cleaned[:max_length] + "... [content truncated]"
+            result = {
+                "url": url,
+                "title": title,
+                "content": cleaned,
+                "content_length": len(cleaned),
+                "truncated": truncated,
+                "via": served["via"],
+            }
+            if include_links:
+                result["links"] = _extract_links(served["html"], url)
+            return result
 
     html = None
     last_error = None
     fatal_error = False
     blocked = False
     via = None
+    served = None
 
     async with httpx.AsyncClient(follow_redirects=True) as client:
         for headers_idx, timeout_extra in _FETCH_ATTEMPTS:
@@ -539,13 +655,20 @@ async def _fetch_page(url: str, max_length: int = PAGE_MAX_CONTENT_LENGTH, inclu
                     html = html2
                     via = via2
         if html is None:
-            return {
-                "url": url,
-                "title": "",
-                "content": f"Failed to fetch page: {last_error or 'all attempts failed'}.",
-                "content_length": 0,
-                "truncated": False,
-            }
+            # Block-class fallback cascade (plan 261211): the free ladder never
+            # reached the page at all — a hosted tier or the archived snapshot
+            # may still serve it.
+            served = await _fallback_degrade(url, "", None)
+            if served is None:
+                return {
+                    "url": url,
+                    "title": "",
+                    "content": f"Failed to fetch page: {last_error or 'all attempts failed'}.",
+                    "content_length": 0,
+                    "truncated": False,
+                }
+            html = served["html"]
+            via = served["via"]
 
     if BeautifulSoup is None:
         return {
@@ -556,16 +679,7 @@ async def _fetch_page(url: str, max_length: int = PAGE_MAX_CONTENT_LENGTH, inclu
             "truncated": False,
         }
 
-    # Extract title
-    soup = BeautifulSoup(html, "html.parser")
-    title = ""
-    if soup.title:
-        title = soup.title.get_text(strip=True)
-    elif soup.find("h1"):
-        title = soup.find("h1").get_text(strip=True)
-
-    # Extract content
-    cleaned = _clean_html(html, url)
+    title, cleaned = _html_title_and_text(html, url)
 
     # Empty extraction on script-heavy HTML smells like a JS challenge —
     # escalate to tier 2 unless this result already came from the browser.
@@ -578,13 +692,17 @@ async def _fetch_page(url: str, max_length: int = PAGE_MAX_CONTENT_LENGTH, inclu
         if html2 is not None:
             html = html2
             via = via2
-            soup = BeautifulSoup(html, "html.parser")
-            title = ""
-            if soup.title:
-                title = soup.title.get_text(strip=True)
-            elif soup.find("h1"):
-                title = soup.find("h1").get_text(strip=True)
-            cleaned = _clean_html(html, url)
+            title, cleaned = _html_title_and_text(html, url)
+
+    # Block-class fallback cascade (plan 261211 D1/D2): post-ladder only, and
+    # only when the ladder's FINAL result is still a challenge stub or an empty
+    # extraction (never on a cheap intermediate 403).
+    if served is None:
+        served = await _fallback_degrade(url, title, cleaned)
+        if served is not None:
+            html = served["html"]
+            via = served["via"]
+            title, cleaned = _html_title_and_text(html, url)
 
     truncated = len(cleaned) > max_length
     if truncated:
@@ -600,6 +718,9 @@ async def _fetch_page(url: str, max_length: int = PAGE_MAX_CONTENT_LENGTH, inclu
 
     if via is not None:
         result["via"] = via
+
+    if served is not None and served.get("wayback_snapshot_date"):
+        result["wayback_snapshot_date"] = served["wayback_snapshot_date"]
 
     if include_links:
         result["links"] = _extract_links(html, url)
@@ -805,6 +926,8 @@ async def health_check() -> str:
             "USE_BROWSER_TIER": USE_BROWSER_TIER,
             "BROWSER_CDP_URL": BROWSER_CDP_URL,
             "ESCALATION_TIMEOUT": ESCALATION_TIMEOUT,
+            # Key PRESENCE only (never values) for the block-class cascade.
+            "FALLBACK_CASCADE": fallback_cascade.config_summary(),
         },
     }
     return json.dumps(status, indent=2)

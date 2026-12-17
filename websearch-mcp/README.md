@@ -88,6 +88,37 @@ Copy `.env.example` to `.env` and adjust. Key variables:
 | `USE_REDDIT_BACKEND` | `yes` | Serve reddit URLs via .rss feeds |
 | `REDDIT_MIN_INTERVAL` | `65` | Seconds between outbound reddit feed requests |
 | `REDDIT_CACHE_TTL` | `600` | Feed cache TTL in seconds |
+| `USE_FALLBACK_CASCADE` | `no` | Block-class fallback cascade on/off (see below) |
+| `ZENROWS_API_KEY` | — | ZenRows key; empty = primary tier inactive |
+| `BROWSERLESS_API_KEY` | — | Browserless token; empty = secondary tier inactive |
+| `USE_WAYBACK_TIER` | `yes` | Free wayback tier (used only when the cascade runs) |
+| `ZENROWS_TIMEOUT` | `180` | ZenRows client timeout (s); the API abandons under ~180 s |
+| `BROWSERLESS_TIMEOUT_MS` | `90000` | Browserless `/smart-scrape` timeout (ms, query param) |
+| `WAYBACK_TIMEOUT` | `30` | Wayback availability/snapshot timeout (s) |
+
+## Block-class fallback cascade
+
+Two domains stay walled for every free tier of the ladder: **g2.com** (DataDome)
+and **glassdoor** (Cloudflare managed challenge). The ladder's cheap HTTP passes
+get 403, curl_cffi stays blocked and the CDP render ends in a challenge shell or
+an extraction stub. For *exactly* that block class — never for a page the free
+ladder already serves, e.g. indeed via `browser-bounce` — `fetch_page` can
+continue into a cascade after the ladder:
+
+1. **`zenrows`** (primary, live content) — only when `ZENROWS_API_KEY` is set
+2. **`browserless`** (secondary) — only after the primary failed (402/limit,
+   timeout, policy refusal, or a still-blocked/empty result) and only when
+   `BROWSERLESS_API_KEY` is set
+3. **`wayback`** (free, day-old snapshot) — when both hosted tiers failed or are
+   unkeyed; `USE_WAYBACK_TIER=yes` (default)
+
+The whole cascade is inert unless `USE_FALLBACK_CASCADE=yes`; an unkeyed tier is
+skipped silently and the cascade continues. Ordinary pages are untouched (no
+extra request, no extra field). The response names the route that actually
+served the page — `"via": "zenrows" | "browserless" | "wayback"` — and a wayback
+result also carries `"wayback_snapshot_date": "YYYY-MM-DD"`. `health_check`
+reports `config.FALLBACK_CASCADE` as *presence* booleans only (never a key
+value).
 
 ## Open WebUI setup
 

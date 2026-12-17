@@ -29,7 +29,7 @@ RUN node="$(python -c 'import os, playwright; print(os.path.join(os.path.dirname
     echo "OK: playwright driver resolves all shared libraries."
 
 # Copy application code
-COPY server.py reddit_backend.py ./
+COPY server.py reddit_backend.py fallback_cascade.py ./
 
 # Expose MCP Streamable HTTP port
 EXPOSE 9200

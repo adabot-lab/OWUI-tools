@@ -2,11 +2,13 @@
 
 import asyncio
 import json
+from pathlib import Path
 
 import pytest
 
 import httpx
 
+import fallback_cascade
 import reddit_backend as rb
 import server
 
@@ -413,30 +415,162 @@ def test_search_feeds_degrades_to_honest_error(monkeypatch):
 # ── server integration ───────────────────────────────────────────────────────
 
 
+_REDDIT_THREAD_URL = "https://www.reddit.com/r/x/comments/abc/t/"
+_THREAD_HTML = (
+    "<html><head><title>t</title></head>"
+    f"<body><p>{'comment text ' * 100}</p></body></html>"
+)
+
+
 def test_fetch_page_intercepts_reddit_thread(monkeypatch):
-    sentinel = {"url": "x", "title": "t", "content": "c", "content_length": 1,
-                "truncated": False, "via": "reddit-rss"}
-    async def fake_fetch(parsed, url, max_length, mi, ttl):
-        assert parsed["mode"] == "thread"
-        return sentinel
-    monkeypatch.setattr(server, "reddit_fetch", fake_fetch)
-    out = asyncio.run(server._fetch_page(
-        "https://www.reddit.com/r/x/comments/abc/t/", 5000))
-    assert out is sentinel
+    async def fake_route(url, clean):
+        return {"html": _THREAD_HTML, "via": "browserless"}
+    monkeypatch.setattr(fallback_cascade, "run_reddit_route", fake_route)
+
+    out = asyncio.run(server._fetch_page(_REDDIT_THREAD_URL, 5000))
+    assert out["via"] == "browserless"
+    assert out["title"] == "t"
+    assert out["content_length"] > 0
+    assert out["truncated"] is False
+
+    # include_links runs against the route's served HTML
+    linked = asyncio.run(server._fetch_page(_REDDIT_THREAD_URL, 5000,
+                                            include_links=True))
+    assert "links" in linked
+
+    # truncation at a small max_length behaves like every other fetch
+    short = asyncio.run(server._fetch_page(_REDDIT_THREAD_URL, 50))
+    assert short["truncated"] is True
+    assert short["content"].endswith("... [content truncated]")
+    assert short["content_length"] == len(short["content"])
+
+
+_FIXTURES = Path(__file__).parent / "fixtures"
+_T1_CAPTURE = (_FIXTURES / "reddit_t1_capture.html").read_text(encoding="utf-8")
+_T2_THREAD = (_FIXTURES / "reddit_t2_thread.html").read_text(encoding="utf-8")
+
+
+def test_fetch_page_reddit_title_from_metadata(monkeypatch):
+    """metadata.title is the served title (plan 261214b D1): smart-scrape's
+    onlyMainContent strips <head>, so the HTML itself carries no <title>."""
+    async def fake_route(url, clean):
+        return {"html": _T1_CAPTURE, "via": "browserless",
+                "metadata": {"title": "Fight with Cloudflare : r/webscraping"}}
+    monkeypatch.setattr(fallback_cascade, "run_reddit_route", fake_route)
+
+    out = asyncio.run(server._fetch_page(_REDDIT_THREAD_URL, 5000))
+    assert out["title"] == "Fight with Cloudflare : r/webscraping"
+    assert out["via"] == "browserless"
+    assert out["content_length"] > 500
+    assert out["truncated"] is False
+
+
+def test_fetch_page_reddit_dedupes_comments(monkeypatch):
+    """Single-pass extraction (plan 261214b D2): the t2 thread's comment set
+    appears exactly once — the default chain's fallback pass emitted it twice."""
+    async def fake_route(url, clean):
+        return {"html": _T2_THREAD, "via": "browserless",
+                "metadata": {"title": "Best web search and browsing tools "
+                                      "for Hermes? : r/hermesagent"}}
+    monkeypatch.setattr(fallback_cascade, "run_reddit_route", fake_route)
+
+    out = asyncio.run(server._fetch_page(_REDDIT_THREAD_URL, 5000))
+    assert out["content"].count("tavily+exa+brave for search") == 1
+    assert out["content_length"] > 3000
+
+
+def test_clean_reddit_text_falls_back_when_fast_is_thin(monkeypatch):
+    """Below the 50-char usable floor the standard chain takes over."""
+    def thin_extract(html, *args, **kwargs):
+        assert kwargs.get("fast") is True  # single pass only (plan 261214b D2)
+        return "tiny"
+    monkeypatch.setattr(server.trafilatura, "extract", thin_extract)
+    monkeypatch.setattr(server, "_clean_html", lambda html, url: "fallback")
+    assert server._clean_reddit_text("h", "u") == "fallback"
+
+
+_ARCHIVED_BANNER = ("Archived post. New comments cannot be posted and "
+                    "votes cannot be cast.")
+
+
+def test_clean_reddit_text_strips_banner_lines(monkeypatch):
+    """Stable page banners are dropped on the fast path (survey 261215)."""
+    body = ("Moderator Announcement Read More »\n"
+            "Real comment text that is long enough to clear the fifty "
+            "character floor.")
+    monkeypatch.setattr(server.trafilatura, "extract",
+                        lambda html, *a, **k: body)
+    assert server._clean_reddit_text("h", "u") == (
+        "Real comment text that is long enough to clear the fifty "
+        "character floor.")
+
+
+def test_clean_reddit_text_strips_banners_on_fallback_path(monkeypatch):
+    """The `_clean_html` fallback path gets the same banner strip."""
+    def thin_extract(html, *a, **kwargs):
+        assert kwargs.get("fast") is True
+        return "tiny"
+    monkeypatch.setattr(server.trafilatura, "extract", thin_extract)
+    fallback = (_ARCHIVED_BANNER + "\n"
+                "Fallback-path content line long enough to matter here.")
+    monkeypatch.setattr(server, "_clean_html", lambda html, url: fallback)
+    assert server._clean_reddit_text("h", "u") == (
+        "Fallback-path content line long enough to matter here.")
+
+
+def test_clean_reddit_text_keeps_banner_resembling_prose(monkeypatch):
+    """Whole-line exact match only: prose that quotes or resembles a
+    banner survives; the per-comment placeholder stays untouched too."""
+    body = ("This archived post cannot receive new comments, sadly.\n"
+            "Comment deleted by user, allegedly.")
+    monkeypatch.setattr(server.trafilatura, "extract",
+                        lambda html, *a, **k: body)
+    assert server._clean_reddit_text("h", "u") == body
+
+
+def test_fetch_page_reddit_strips_mod_banner_end_to_end(monkeypatch):
+    """End-to-end on the real t2 capture: the mod-announcement banner is
+    gone, the content below it survives (survey 261215 § 5)."""
+    async def fake_route(url, clean):
+        return {"html": _T2_THREAD, "via": "browserless",
+                "metadata": {"title": "Best web search and browsing tools "
+                                      "for Hermes? : r/hermesagent"}}
+    monkeypatch.setattr(fallback_cascade, "run_reddit_route", fake_route)
+
+    out = asyncio.run(server._fetch_page(_REDDIT_THREAD_URL, 5000))
+    assert "Moderator Announcement" not in out["content"]
+    assert out["content"].count("tavily+exa+brave for search") == 1
+    assert out["title"] == ("Best web search and browsing tools "
+                            "for Hermes? : r/hermesagent")
+
+
+def test_fetch_page_reddit_route_unavailable(monkeypatch):
+    """Route off/failed → the honest error dict, never a ladder fall-through."""
+    async def dead_route(url, clean):
+        return None
+    monkeypatch.setattr(fallback_cascade, "run_reddit_route", dead_route)
+    out = asyncio.run(server._fetch_page(_REDDIT_THREAD_URL, 5000))
+    assert out["backend_unavailable"] is True
+    assert out["content_length"] == 0
+    assert out["truncated"] is False
+    assert "reddit hosted route unavailable" in out["error"]
+    # exact shape: no content key, no ladder retry residue
+    assert set(out) == {"url", "title", "content_length", "truncated",
+                        "error", "backend_unavailable"}
 
 
 def test_fetch_page_leaves_non_reddit_alone(monkeypatch):
-    async def fail_fetch(*a, **k):
-        raise AssertionError("reddit backend must not be called")
-    monkeypatch.setattr(server, "reddit_fetch", fail_fetch)
+    async def fail_route(*a, **k):
+        raise AssertionError("reddit route must not be called for non-reddit URLs")
+    monkeypatch.setattr(fallback_cascade, "run_reddit_route", fail_route)
     out = asyncio.run(server._fetch_page("http://127.0.0.1:1/", 5000))
     assert "Failed to fetch" in out["content"]
 
 
 def test_fetch_page_reddit_disabled(monkeypatch):
-    async def fail_fetch(*a, **k):
-        raise AssertionError("reddit backend must not be called when disabled")
-    monkeypatch.setattr(server, "reddit_fetch", fail_fetch)
+    async def fail_route(*a, **k):
+        raise AssertionError("reddit route must not be called when disabled")
+    monkeypatch.setattr(fallback_cascade, "run_reddit_route", fail_route)
     monkeypatch.setattr(server, "USE_REDDIT_BACKEND", False)
     out = asyncio.run(server._fetch_page("http://127.0.0.1:1/", 5000))
     assert "Failed to fetch" in out["content"]

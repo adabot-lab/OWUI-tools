@@ -32,13 +32,46 @@ Compose include-trees. Python-first. Deploy target: .209.
 - Subdir services join the shared `ollama-tools` network.
 - Production on .209 uses `/home/shadow01/docker-compose.yml` (open-webui
   stack), which includes the same subdir compose files.
-- websearch-mcp serves reddit.com URLs through `reddit_backend.py`
-  (anonymous .rss Atom feeds, rate-gated + cached); never route reddit
-  through the browser/stealth escalation tiers — they cannot read comments.
-  **Upstream retired 2026-11:** Reddit ended RSS support (feeds → 404 since
-  2026-11-17, no replacement). The backend now degrades honestly with
+- websearch-mcp intercepts reddit.com URLs in `_fetch_page` and serves them
+  from the hosted Browserless `/smart-scrape` tier
+  (`fallback_cascade.run_reddit_route`), gated by `USE_FALLBACK_CASCADE=yes`
+  + `BROWSERLESS_API_KEY`. ZenRows is skipped for Reddit (1/3 threads, 25
+  credits); Wayback holds no thread snapshots. Never route reddit through the
+  browser/stealth escalation tiers — they cannot read comments. `search_reddit`
+  stays on the retired RSS backend and degrades honestly with
   `backend_unavailable`; do not "fix" a reddit 404 by re-adding escalation or
-  changing the feed URL shape — there is no working upstream.
+  changing the feed URL shape — there is no working free upstream.
+  Served-content contract (2026-12-14): the smart-scrape response's
+  `metadata.title` is the title source — `onlyMainContent` strips `<head>`,
+  so the served HTML carries no `<title>`. Comment text is extracted
+  single-pass (`_clean_reddit_text`, trafilatura `fast=True`); the default
+  chain's fallback pass duplicates shreddit comments. Comment coverage is
+  partial upstream (lazy-loaded renders) — accepted; do not add
+  waitFor/scroll actions without revisiting the 30 s MCP client cap.
+  Served-page chrome (2026-12-15, survey `261215`): some thread renders
+  pass a few hundred chars of comment sort toolbar and rotating ad copy
+  through onlyMainContent — transient render variance, not stable enough
+  to strip; accept it as cosmetic residue.
+  Stable banner lines (recheck `261215`): the archived-post notice and
+  the moderator-announcement header are page-state chrome, byte-stable
+  wherever they appear — stripped whole-line-exact in `_clean_reddit_text`
+  (both paths). Per-comment placeholders (`Comment deleted by user`) are
+  comment data, not chrome — kept as accepted residue like rotating ad
+  copy.
+  Known benign log artifact (mcp 1.30.0 + anyio 4.16.0, verified
+  2026-12-15): a clean client `DELETE /mcp` teardown logs one
+  `Error in standalone SSE writer` (`anyio.ClosedResourceError`) ERROR
+  traceback — upstream python-sdk #3833 closed not-planned for 1.x; do not
+  chase it. Triage detail: vault `Infra/Services/websearch-mcp.md`.
+- websearch-mcp block-class fallback cascade (`fallback_cascade.run_cascade`,
+  g2.com + glassdoor) runs the tier ladder zenrows → browserless → wayback.
+  `CASCADE_WAYBACK_ONLY_DOMAINS` (comma-separated, default empty = inert)
+  routes a listed domain straight to the wayback tier, skipping both hosted
+  tiers: `g2.com` is wayback-only on .209 because both hosted tiers are
+  measured failing on g2 (ZenRows 422/504 after ~35–180 s, uncharged;
+  Browserless `ok=false` ~21 s, ~10 units/call; Wayback serves ~5–15 s). Do
+  not remove `g2.com` from the list without a fresh measured clearance;
+  glassdoor stays on the full cascade.
 
 ## Repo topology & RAG (fleet reference; topology 2026-11-03, ingestion guards 2026-11-13)
 
@@ -50,9 +83,10 @@ Compose include-trees. Python-first. Deploy target: .209.
   `origin/dev` by design (local-only commits; no push without explicit user
   instruction). Before trusting the remote-tracking ref, check live with
   `git ls-remote origin dev`.
-- **Sparse checkout:** the local working tree excludes parts of the tracked
-  tree (`core.sparseCheckout=true`; e.g. all of `RAG/01_My_Little_RAG_Ingestion/`
-  is absent locally). Read excluded files via `git show dev:<path>`.
+- **Sparse checkout:** sparse patterns exist in `.git/info/sparse-checkout`
+  (`core.sparseCheckout=true`), but `RAG/01_My_Little_RAG_Ingestion/` IS
+  materialized locally (byte-identical to dev HEAD, verified 2026-12-16).
+  Genuinely absent files can still be read via `git show dev:<path>`.
 - **`litellm/config/strip_hermes.py`:** LiteLLM pre-call hook that rewrites
   "Hermes Agent"/"Hermes" -> "the agent" in system prompts before requests
   to zai/glm models are forwarded (case-sensitive on purpose).
@@ -87,6 +121,17 @@ Compose include-trees. Python-first. Deploy target: .209.
     - **Mass-removal guard:** ingestion stops with a preview when
       >= max(20% of stored files, 20 files) vanish, unless
       `MASS_REMOVAL_MANIFEST` covers them.
+    - **Oversized-chunk guards (plan 261216):** markdown base64 data-URI
+      images are stripped at preprocessing (`[Bild]` / `[Bild: <alt>]`
+      placeholder, all suffixes); any remaining unbreakable unit is
+      char-split so no emitted chunk exceeds `EMBED_MAX_TEXT_CHARS`
+      (lossless join; drop + ERROR only as last resort, naming source +
+      doc_id); `EMBED_MAX_TEXT_CHARS` (default 10000, env-tunable) has a
+      startup alignment check (`> MAX_CHUNK_SIZE * 4`), and the Qdrant
+      embed guard skips-not-aborts on it.
+    - **Truthful error exit:** `_fail_if_errors` — any ERROR-level log
+      event (incl. not-fully-embedded files) makes the run exit 1;
+      `compose --exit-code-from` propagates it.
   - `RAG/02_My_Little_RAG/` — production retrieval service
     (`my_little_rag-retrieval`; MCP + OpenAPI transports; reranker add-on
     `reranker.py`, fails open).

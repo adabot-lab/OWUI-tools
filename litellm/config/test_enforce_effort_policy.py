@@ -70,6 +70,14 @@ MANAGED = [
 # client-controlled — it is a plain upstream alias, not an effort lane.
 NON_MANAGED_FALLBACK_TARGETS = frozenset({"deepseek-v4-flash"})
 
+# hermes-* names deliberately NOT in enforce_effort_policy.MANAGED_GROUPS:
+# client-controlled lanes (classification home for the
+# test_hermes_names_classified accountability rule). hermes-chat (2026-12-17):
+# OpenRouter Muse Ember 1.1 general chat lane — no proxy-owned effort pin by
+# design, so client effort carriers must pass through untouched; its no-pin
+# state is additionally frozen in EXPECTED_EFFORT below.
+UNMANAGED_HERMES = frozenset({"hermes-chat"})
+
 # Frozen effort-encoding map: alias -> (backing prefix, carrier path or None,
 # expected level or None). Mismatch = FAIL (drift test e).
 EXPECTED_EFFORT = {
@@ -82,6 +90,9 @@ EXPECTED_EFFORT = {
     "hermes-heartbeat-execute": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-heartbeat-tasks": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-vision": ("openai/", ("extra_body", "reasoning_effort"), "low"),
+    # 2026-12-17: deliberately UNMANAGED chat lane — path None freezes the
+    # explicit no-effort-pin policy (client-controlled, see UNMANAGED_HERMES).
+    "hermes-chat": ("openrouter/", None, None),
 }
 
 # codex_session_id.codex_session_id_hook removed from the head 2026-11-24
@@ -517,7 +528,7 @@ def test_managed_aliases_exist_in_config():
 def test_hermes_names_classified():
     cfg = _load_cfg()
     hermes_names = {n for n in _entries(cfg) if n.startswith("hermes-")}
-    unclassified = sorted(hermes_names - set(MANAGED))
+    unclassified = sorted(hermes_names - set(MANAGED) - UNMANAGED_HERMES)
     assert not unclassified, (
         f"new hermes-* alias(es) in config.yml not classified in "
         f"enforce_effort_policy.MANAGED_GROUPS: {unclassified}"
