@@ -282,6 +282,28 @@ model_list:
       output_cost_per_token: 0.0000005
       cache_read_input_token_cost: 0.00000003
 
+  # hermes-chat — NEW 2026-12-17 (user request): general chat lane on OpenRouter
+  # Meta Muse Ember 1.1. Same backing as the manual openrouter-muse-ember-1.1
+  # alias below (which stays defined as the manual/rollback name; removed from
+  # the Hermes-Agent_zAI allowlist the same day — hermes-chat is the lane's
+  # consumer-facing name now). NO proxy-owned extra_body.reasoning_effort pin
+  # (deliberate initial state, 2026-12-17): not in MANAGED_GROUPS, so
+  # client-side effort carriers pass through unmanaged; OpenRouter takes its
+  # `reasoning` param, unknown client params dropped via drop_params. NOT in
+  # any fallback chain. Pricing copied from the ember alias (OpenRouter
+  # openrouter.ai/meta/muse-ember-1.1, checked 2026-12-16, probe-verified):
+  # $0.07 / $0.35 / $0.002 per 1M. Context 1048576 (OpenRouter /models).
+  - model_name: hermes-chat
+    litellm_params:
+      model: openrouter/meta/muse-ember-1.1
+      api_key: os.environ/OPENROUTER_API_KEY
+      drop_params: true
+      input_cost_per_token: 0.00000007          # $0.07 / 1M
+      output_cost_per_token: 0.00000035        # $0.35 / 1M
+      cache_read_input_token_cost: 0.000000002 # $0.002 / 1M cache-read
+    model_info:
+      max_input_tokens: 1048576
+
   # ==================== OPENROUTER ====================
 
   - model_name: openrouter-deepseek-v4-flash
