@@ -92,7 +92,7 @@ def build_payload(out_path):
 
 # ============================== in-container runtime ==============================
 
-PRIMARY_LANES = ("hermes-plan", "hermes-execute", "hermes-tasks")
+PRIMARY_LANES = ("hermes-plan", "hermes-execute", "hermes-tasks", "hermes-dispatch")
 HEARTBEAT_LANES = ("hermes-heartbeat-plan", "hermes-heartbeat-execute", "hermes-heartbeat-tasks")
 
 # alias -> (expected outbound model, expected configured effort, carrier shape)
@@ -104,7 +104,8 @@ HEARTBEAT_LANES = ("hermes-heartbeat-plan", "hermes-heartbeat-execute", "hermes-
 EXPECTED_PRIMARY = {
     "hermes-plan": ("glm-5.3", "high"),
     "hermes-execute": ("deepseek-v4.1-flash", "high"),
-    "hermes-tasks": ("hy4-flash", "high"),
+    "hermes-tasks": ("muse-ember-1.1", "high"),
+    "hermes-dispatch": ("hy4-flash", "high"),
 }
 EXPECTED_ZAI_HIGH = {
     "hermes-coding-plan": "glm-5.3",
@@ -552,6 +553,7 @@ async def runtime_main():
         ("hermes-plan", "hermes-heartbeat-plan", EXPECTED_PRIMARY["hermes-plan"][0], EXPECTED_PRIMARY["hermes-plan"][1]),
         ("hermes-execute", "hermes-heartbeat-execute", EXPECTED_PRIMARY["hermes-execute"][0], EXPECTED_PRIMARY["hermes-execute"][1]),
         ("hermes-tasks", "hermes-heartbeat-tasks", EXPECTED_PRIMARY["hermes-tasks"][0], EXPECTED_PRIMARY["hermes-tasks"][1]),
+        ("hermes-dispatch", "hermes-heartbeat-tasks", EXPECTED_PRIMARY["hermes-dispatch"][0], EXPECTED_PRIMARY["hermes-dispatch"][1]),
         ("hermes-vision", "hermes-heartbeat-tasks", EXPECTED_VISION[0], EXPECTED_VISION[1]),
     ):
         primary_host = _dummy_base(alias).split("/")[2]

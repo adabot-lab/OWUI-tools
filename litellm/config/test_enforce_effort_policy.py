@@ -56,6 +56,7 @@ MANAGED = [
     "hermes-plan",
     "hermes-execute",
     "hermes-tasks",
+    "hermes-dispatch",
     "hermes-coding-plan",
     "hermes-coding-execute",
     "hermes-heartbeat-plan",
@@ -84,6 +85,9 @@ EXPECTED_EFFORT = {
     "hermes-plan": ("openai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-execute": ("openai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-tasks": ("openai/", ("extra_body", "reasoning_effort"), "high"),
+    # 2026-12-19: former hermes-tasks backing (hy4-flash @ opencode Go) split
+    # out as the default orchestrator profile's own lane; still managed/high.
+    "hermes-dispatch": ("openai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-coding-plan": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-coding-execute": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-heartbeat-plan": ("zai/", ("extra_body", "reasoning_effort"), "high"),

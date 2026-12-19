@@ -128,6 +128,7 @@ MANAGED = [
     "hermes-plan",
     "hermes-execute",
     "hermes-tasks",
+    "hermes-dispatch",
     "hermes-coding-plan",
     "hermes-coding-execute",
     "hermes-heartbeat-plan",
