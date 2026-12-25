@@ -93,19 +93,53 @@ model_list:
   # still diverge by CONFIG COMMIT until Oracle gets its deferred ff-pull.
   - model_name: hermes-tasks
     litellm_params:
-      # 2026-12-08 (user-directed): opencode Go hy4-flash at effort HIGH — was
-      # deepseek-v4.1-flash at low (2026-12-01). Peak-free backing: the
-      # deepseek lane peaks 2x Mon-Fri 02-05 & 07-11 CET, hy4 has no peak
-      # multiplier. hy4 effort enum is none|high — `low` does NOT exist and
-      # would silently fall back, so high is mandatory. This is every profile's
-      # delegation.model, so subagent children run here at high.
+      # 2026-12-19 (user-directed): opencode Go muse-ember-1.1 at effort HIGH —
+      # was openai/hy4-flash at high (2026-12-08; that backing moved to
+      # hermes-dispatch, added below, for the default profile's own turns).
+      # Muse Ember 1.1 is Meta's fast, cheap reasoning model: user accepted the
+      # small output-price premium over hy4 ($0.35 vs $0.281) for the speed.
+      # Go effort enum minimal|low|medium|high|xhigh|max (Go /models, checked
+      # 2026-12-19) — high is legal. Managed alias: enforce_effort_policy strips
+      # client reasoning_effort/thinking, the pin below governs. This is every
+      # profile's delegation.model, so subagent children run here at high.
+      # NOTE go.zdr=false on Go (data-retention tier), limited_regions=true.
+      # Rollback: openai/hy4-flash @ opencode Go (= hermes-dispatch), high.
+      model: openai/muse-ember-1.1
+      api_base: https://opencode.ai/inference/go/openai/v1
+      api_key: os.environ/OPENCODE_API_KEY
+      drop_params: true
+      extra_headers:
+        x-opencode-session: 9a2b136b-3d30-416a-9124-46646cf12c93
+      extra_body:
+        reasoning_effort: high
+      # Go rates (opencode.ai/inference/go/v1/models, checked 2026-12-19); no
+      # peak multiplier on this backing. Probe-verified live on chat/completions
+      # through the Go endpoint the same day (HTTP 200, reasoning_effort honored).
+      input_cost_per_token: 0.00000007          # $0.07 / 1M
+      output_cost_per_token: 0.00000035         # $0.35 / 1M
+      cache_read_input_token_cost: 0.000000002  # $0.002 / 1M cached
+    # Limits published by Go (opencode.ai/inference/go/v1/models, checked
+    # 2026-12-19): muse-ember-1.1 context 1048576, output 270000. Metadata only.
+    model_info:
+      max_input_tokens: 1048576
+      max_output_tokens: 270000
+
+  - model_name: hermes-dispatch
+    litellm_params:
+      # NEW 2026-12-19 (user-directed): the FORMER hermes-tasks backing —
+      # opencode Go hy4-flash at effort HIGH (2026-12-08..2026-12-19) — split
+      # out under its own name for the default orchestrator profile's own turns
+      # (model.default). Peak-free backing: the deepseek lane peaks 2x Mon-Fri
+      # 02-05 & 07-11 CET, hy4 has no peak multiplier. hy4 effort enum is
+      # none|high — `low` does NOT exist and would silently fall back, so high
+      # is mandatory. Managed alias: client effort carriers stripped, pin wins.
       # Rollback: openai/deepseek-v4.1-flash @ opencode Go, effort low.
       model: openai/hy4-flash
       api_base: https://opencode.ai/inference/go/openai/v1
       api_key: os.environ/OPENCODE_API_KEY
       drop_params: true
       extra_headers:
-        x-opencode-session: f0f2f7c1-6a3c-4d3e-9b7e-4e2a1b8c6d51
+        x-opencode-session: 7c93fbff-fd87-4ea6-9678-5accfad40d8c
       extra_body:
         reasoning_effort: high
       # Go rates (opencode.ai/inference/go/v1/models, checked 2026-12-01);
@@ -282,27 +316,38 @@ model_list:
       output_cost_per_token: 0.0000005
       cache_read_input_token_cost: 0.00000003
 
-  # hermes-chat — NEW 2026-12-17 (user request): general chat lane on OpenRouter
-  # Meta Muse Ember 1.1. Same backing as the manual openrouter-muse-ember-1.1
-  # alias below (which stays defined as the manual/rollback name; removed from
-  # the Hermes-Agent_zAI allowlist the same day — hermes-chat is the lane's
-  # consumer-facing name now). NO proxy-owned extra_body.reasoning_effort pin
-  # (deliberate initial state, 2026-12-17): not in MANAGED_GROUPS, so
-  # client-side effort carriers pass through unmanaged; OpenRouter takes its
-  # `reasoning` param, unknown client params dropped via drop_params. NOT in
-  # any fallback chain. Pricing copied from the ember alias (OpenRouter
-  # openrouter.ai/meta/muse-ember-1.1, checked 2026-12-16, probe-verified):
-  # $0.07 / $0.35 / $0.002 per 1M. Context 1048576 (OpenRouter /models).
+  # hermes-chat — NEW 2026-12-17 (user request): general chat lane. Backing
+  # swapped OpenRouter → opencode Go muse-ember-1.1 on 2026-12-25 (user-
+  # directed): OpenRouter was never intended to serve this lane, and it routed
+  # meta/muse-ember-1.1 per call to Google (reasoning.encrypted only → no
+  # readable thought text) or Meta (sometimes a readable reasoning.summary),
+  # so thinking surfaced only intermittently (2 of 4 streams, 2026-12-25
+  # probe). Go serves it within the OpenCode Go allowance like hermes-tasks.
+  # The manual openrouter-muse-ember-1.1 alias below stays defined as the
+  # rollback name. NO proxy-owned extra_body.reasoning_effort pin (deliberate,
+  # unchanged since 2026-12-17): not in MANAGED_GROUPS, so client-side effort
+  # carriers pass through unmanaged; unknown client params dropped via
+  # drop_params. NOT in any fallback chain. Static per-lane x-opencode-session
+  # UUID — Go gateway requires the header (400 MissingSessionID without it);
+  # forfeits per-conversation prompt-cache affinity (see header note).
+  # Go rates (opencode.ai/inference/go/v1/models, checked 2026-12-25):
+  # $0.07 / $0.35 / $0.002 per 1M — numerically identical to the OpenRouter
+  # rates this replaces (coincidence, both re-checked). Context 1048576 /
+  # output 270000 (Go /models).
   - model_name: hermes-chat
     litellm_params:
-      model: openrouter/meta/muse-ember-1.1
-      api_key: os.environ/OPENROUTER_API_KEY
+      model: openai/muse-ember-1.1
+      api_base: https://opencode.ai/inference/go/openai/v1
+      api_key: os.environ/OPENCODE_API_KEY
       drop_params: true
+      extra_headers:
+        x-opencode-session: 0e8ef572-6bf9-4e36-8b2d-bedf8a9ea347
       input_cost_per_token: 0.00000007          # $0.07 / 1M
       output_cost_per_token: 0.00000035        # $0.35 / 1M
       cache_read_input_token_cost: 0.000000002 # $0.002 / 1M cache-read
     model_info:
       max_input_tokens: 1048576
+      max_output_tokens: 270000
 
   # ==================== OPENROUTER ====================
 
@@ -607,6 +652,7 @@ litellm_settings:
       - hermes-plan: ["hermes-heartbeat-plan", "deepseek-v4-flash"]
       - hermes-execute: ["hermes-heartbeat-execute", "deepseek-v4-flash"]
       - hermes-tasks: ["hermes-heartbeat-tasks", "deepseek-v4-flash"]
+      - hermes-dispatch: ["hermes-heartbeat-tasks", "deepseek-v4-flash"]
       - hermes-vision: ["hermes-heartbeat-tasks", "deepseek-v4-flash"]
       - hermes-coding-plan: ["hermes-heartbeat-plan", "deepseek-v4-flash"]
       - hermes-coding-execute: ["hermes-heartbeat-execute", "deepseek-v4-flash"]

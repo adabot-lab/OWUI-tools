@@ -56,6 +56,7 @@ MANAGED = [
     "hermes-plan",
     "hermes-execute",
     "hermes-tasks",
+    "hermes-dispatch",
     "hermes-coding-plan",
     "hermes-coding-execute",
     "hermes-heartbeat-plan",
@@ -73,9 +74,10 @@ NON_MANAGED_FALLBACK_TARGETS = frozenset({"deepseek-v4-flash"})
 # hermes-* names deliberately NOT in enforce_effort_policy.MANAGED_GROUPS:
 # client-controlled lanes (classification home for the
 # test_hermes_names_classified accountability rule). hermes-chat (2026-12-17):
-# OpenRouter Muse Ember 1.1 general chat lane — no proxy-owned effort pin by
-# design, so client effort carriers must pass through untouched; its no-pin
-# state is additionally frozen in EXPECTED_EFFORT below.
+# general chat lane, muse-ember-1.1 since 2026-12-25 on opencode Go (was
+# OpenRouter) — no proxy-owned effort pin by design, so client effort
+# carriers must pass through untouched; its no-pin state is additionally
+# frozen in EXPECTED_EFFORT below.
 UNMANAGED_HERMES = frozenset({"hermes-chat"})
 
 # Frozen effort-encoding map: alias -> (backing prefix, carrier path or None,
@@ -84,6 +86,9 @@ EXPECTED_EFFORT = {
     "hermes-plan": ("openai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-execute": ("openai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-tasks": ("openai/", ("extra_body", "reasoning_effort"), "high"),
+    # 2026-12-19: former hermes-tasks backing (hy4-flash @ opencode Go) split
+    # out as the default orchestrator profile's own lane; still managed/high.
+    "hermes-dispatch": ("openai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-coding-plan": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-coding-execute": ("zai/", ("extra_body", "reasoning_effort"), "high"),
     "hermes-heartbeat-plan": ("zai/", ("extra_body", "reasoning_effort"), "high"),
@@ -92,7 +97,9 @@ EXPECTED_EFFORT = {
     "hermes-vision": ("openai/", ("extra_body", "reasoning_effort"), "low"),
     # 2026-12-17: deliberately UNMANAGED chat lane — path None freezes the
     # explicit no-effort-pin policy (client-controlled, see UNMANAGED_HERMES).
-    "hermes-chat": ("openrouter/", None, None),
+    # 2026-12-25: backing moved openrouter/ → openai/ (opencode Go
+    # muse-ember-1.1); still unmanaged, carrier/level stay None.
+    "hermes-chat": ("openai/", None, None),
 }
 
 # codex_session_id.codex_session_id_hook removed from the head 2026-11-24
