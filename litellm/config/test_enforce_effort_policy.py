@@ -111,6 +111,7 @@ FROZEN_CALLBACK_HEAD = [
     "fallback_notify.fallback_notifier",
     "strip_thinking.strip_thinking_handler",
     "strip_mistral_reasoning.strip_mistral_reasoning_handler",  # 2026-11-02: replayed-reasoning strip for mistral-backed groups
+    "normalize_muse_effort.normalize_muse_effort_handler",  # 2026-12-28: muse-ember-1.1 @ Go rejects reasoning_effort none
 ]
 
 THINKING = {"type": "enabled", "clear_thinking": False}

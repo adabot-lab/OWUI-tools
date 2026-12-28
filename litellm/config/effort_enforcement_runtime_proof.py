@@ -52,8 +52,9 @@ import traceback
 
 # Placeholders replaced by --build with base64 of the working-tree files.
 # NOTE: keep _EMBED_NAMES in sync with the config's litellm_settings.callbacks
-# registrations — the live config registers 7 callbacks (incl.
-# strip_mistral_reasoning, added 2026-11-02); every registered module must be
+# registrations — the live config registers 8 callbacks (incl.
+# strip_mistral_reasoning, added 2026-11-02, and normalize_muse_effort,
+# added 2026-12-28); every registered module must be
 # embedded or _load_callbacks ImportError-fails at proof time.
 _EMBEDDED_B64 = {
     "config.yml": "@@B64:config.yml@@",
@@ -63,6 +64,7 @@ _EMBEDDED_B64 = {
     "strip_hermes.py": "@@B64:strip_hermes.py@@",
     "fallback_notify.py": "@@B64:fallback_notify.py@@",
     "strip_mistral_reasoning.py": "@@B64:strip_mistral_reasoning.py@@",
+    "normalize_muse_effort.py": "@@B64:normalize_muse_effort.py@@",
 }
 
 _EMBED_NAMES = [
@@ -73,6 +75,7 @@ _EMBED_NAMES = [
     "strip_hermes.py",
     "fallback_notify.py",
     "strip_mistral_reasoning.py",
+    "normalize_muse_effort.py",
 ]
 
 

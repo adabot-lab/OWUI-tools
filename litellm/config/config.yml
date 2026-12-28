@@ -327,7 +327,10 @@ model_list:
   # rollback name. NO proxy-owned extra_body.reasoning_effort pin (deliberate,
   # unchanged since 2026-12-17): not in MANAGED_GROUPS, so client-side effort
   # carriers pass through unmanaged; unknown client params dropped via
-  # drop_params. NOT in any fallback chain. Static per-lane x-opencode-session
+  # drop_params. NOT in any fallback chain. Client-sent reasoning_effort
+  # "none" (Hermes disabled-reasoning auxiliary calls, e.g. title gen) is
+  # remapped to "minimal" by the normalize_muse_effort callback (2026-12-28):
+  # the Go muse enum starts at minimal and 400s on none. Static per-lane x-opencode-session
   # UUID — Go gateway requires the header (400 MissingSessionID without it);
   # forfeits per-conversation prompt-cache affinity (see header note).
   # Go rates (opencode.ai/inference/go/v1/models, checked 2026-12-25):
@@ -674,6 +677,7 @@ litellm_settings:
       - strip_thinking.strip_thinking_handler  # pop client-sent `thinking` for zai-backed groups (litellm #31084/#31085, opencode 1.17.9 always sends it)
       # - codex_session_id.codex_session_id_hook  # stable sharded session ids for chatgpt/* groups -> backend prompt-cache reuse (plan 261026)  # commented out with chatgpt groups 2026-11-24 (sub end); re-activation re-registers it
       - strip_mistral_reasoning.strip_mistral_reasoning_handler  # pop replayed assistant reasoning for mistral-backed groups (strict-schema 422, 2026-11-02) — must stay BEFORE enforce_effort_policy
+      - normalize_muse_effort.normalize_muse_effort_handler  # muse-ember-1.1 @ opencode Go rejects reasoning_effort 'none' (enum starts at minimal): remap none->minimal for unmanaged muse-Go groups (hermes-chat, 2026-12-28)
       - enforce_effort_policy.effort_policy_handler  # managed-alias client-effort strip (plan 261031)
 
 
